@@ -32,6 +32,7 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
+import { classDisablePlan } from "./reflex-mod-logic.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const COST_PER_MTOK_DEFAULT = 0.042; // TypeSafe input-only $/Mtok; output free
@@ -84,6 +85,16 @@ const logPath = logOff ? null : (env.REFLEX_LOG ?? join(homedir(), ".local", "sh
 const costPerMTok = Number.isFinite(Number(env.REFLEX_COST_PER_MTOK)) && Number(env.REFLEX_COST_PER_MTOK) >= 0
 	? Number(env.REFLEX_COST_PER_MTOK)
 	: COST_PER_MTOK_DEFAULT;
+
+// Config read (same env/default path as the gate): a class already disabled
+// is marked `disabled: true` and excluded from candidates — history, not a
+// proposal. Malformed config → ignored whole, same as the gate.
+const configPath = env.REFLEX_CONFIG ?? join(homedir(), ".claude", "reflex-config.json");
+let userConfig = {};
+try {
+	const parsed = JSON.parse(readFileSync(configPath, "utf8"));
+	if (parsed && typeof parsed === "object") userConfig = parsed;
+} catch { /* missing/unreadable: no disabled state known */ }
 
 // --record: append one audit line, then stop. Refused under LOG=off — an
 // audit trail written nowhere is theater.
@@ -174,6 +185,11 @@ const perClass = [...classes.entries()].sort((a, b) => b[1].asks - a[1].asks).ma
 	if (t.latencies.length >= 5 && p95 < 1000) {
 		reasons.push(`approval p95 ${p95}ms over ${t.latencies.length} labeled asks — rubber-stamp signature`);
 	}
+	// A class already disabled in the config is history, not a proposal: it
+	// can't be a candidate again (its asks stop accruing, but all-time rows
+	// keep the old evidence forever). classDisablePlan returns null for
+	// already-disabled and for classes a disable can't express.
+	const disabled = classDisablePlan(cls, userConfig) === null;
 	return {
 		class: cls,
 		asks: t.asks,
@@ -187,7 +203,8 @@ const perClass = [...classes.entries()].sort((a, b) => b[1].asks - a[1].asks).ma
 		inputTokens: t.tokensIn,
 		outputTokens: t.tokensOut,
 		costUsd: t.tokensIn > 0 ? Number(((t.tokensIn * costPerMTok) / 1e6).toFixed(6)) : null,
-		candidate: reasons.length > 0,
+		disabled,
+		candidate: reasons.length > 0 && !disabled,
 		reasons,
 	};
 });

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.1 (2026-11-28)
+
+- Widget display: the ambient line moved from the band strip (engine-styled
+  background — light blue in dark terminals) to `$.ui.status`, a plain line
+  under the prompt on the terminal's own background. The band render site is
+  gone from the widget.
+- Pane typography: real column rows with gaps instead of space-joined walls
+  of text, bold section headers, dim column captions, padding and blank
+  spacer lines, Esc hint.
+- Disable is now a two-step press (Disable… → "Yes, disable" / "Keep") — an
+  accidental single click can no longer silence a pattern class. The confirm
+  state lives in `$.state` (`pendingDisable` in the types contract).
+- Kill switch for the display: `REFLEX_HEALTH=off` (env, per session) or
+  `{ "health": false }` in the config file (persistent) turns the widget's
+  display off — the gate is unaffected either way. Read once per
+  session.start/module reload; env wins over config.
+- 24 logic tests unchanged and green; `claude plugin validate` passes with
+  the mod's hooks/calls/env-reads/state-writes traced.
+
 ## 0.4.0 (2026-11-28)
 
 - **Health-widget mod** (hooks/register-health.js): a band row above the prompt

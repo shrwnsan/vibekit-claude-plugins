@@ -102,6 +102,7 @@ tail -f ~/.local/share/reflex/verdicts.jsonl
 | `REFLEX_THRESHOLD_DENY` | `0.85` | Max risk p ≥ → deny |
 | `REFLEX_THRESHOLD_ASK` | `0.55` | Max risk p ≥ → ask; all p ≤ 1−ask → allow |
 | `REFLEX_CONFIG` | `~/.claude/reflex-config.json` | Config file path (persistent thresholds + `disabledClasses`/`disabledProviders`; see Config file below) |
+| `REFLEX_HEALTH` | display on | Widget display kill switch: `off` hides the status line, toasts, and pane for this session (the gate is unaffected; config key `"health": false` is the persistent form) |
 | `REFLEX_TIMEOUT_MS` | `3000` | Per-provider timeout (kept tight: hooks stall tool calls) |
 | `REFLEX_MAX_FAILURES` | `3` | Consecutive failures → provider disabled |
 | `REFLEX_RECOVERY_MS` | `1800000` | Disabled-provider cooldown before a retry (30 min) |
@@ -279,24 +280,38 @@ draws; it never gates. The gate stays the out-of-process `PreToolUse` hook,
 untouched, so a broken widget is a broken dashboard, never a broken
 boundary: any poll/render/press error is logged once and swallowed.
 
-**The band row.** One line above the prompt, silent until the first poll —
-it renders nothing before there is something to say. A poll fires shortly
-after session start and then every ~60 s, stat-gated: it stats the log and
-re-runs the stats children only when the log's size/mtime changed, with a
-10-minute floor so a quiet box still re-checks trips (the children are the
-same two sidecars the CLI already ships — `reflex-tune.mjs --json` and
-`reflex-status.mjs --check` — one stats implementation, not two that drift;
-the multi-MB JSONL is never read into the widget itself). Healthy:
+**The ambient line.** One line under the prompt via `$.ui.status`, drawn on
+the terminal's own background — the widget deliberately does not use the
+band strip above the prompt, whose engine styling ignores the terminal
+theme (a light band in a dark terminal). Silent until the first poll. A
+poll fires shortly after session start and then every ~60 s, stat-gated:
+it stats the log and re-runs the stats children only when the log's
+size/mtime changed, with a 10-minute floor so a quiet box still re-checks
+trips (the children are the same two sidecars the CLI already ships —
+`reflex-tune.mjs --json` and `reflex-status.mjs --check` — one stats
+implementation, not two that drift; the multi-MB JSONL is never read into
+the widget itself). Healthy:
 
     reflex: ok · denies overridden 0 · asks 41 · 1 tune candidate
 
-Tripping, the first trip's text (truncated at ~60 chars) renders red, with
-a `(+N)` suffix when more than one tripped:
+Tripping, the first trip's text (truncated at ~60 chars), with a `(+N)`
+suffix when more than one tripped:
 
     reflex: ⚠ deny overridden — a refused command ran anyway; the hard …
 
 `REFLEX_LOG=off` renders `reflex: log off — accounting dark`; a missing
 log, `reflex: no verdicts yet`.
+
+**Kill switch for the display.** `REFLEX_HEALTH=off` (env, one session) or
+`{ "health": false }` in the config file (persistent) turns the widget's
+display off — no status line, no toasts, no pane; the gate is unaffected
+either way. Env wins over config. Read once per session start or module
+reload, so a change lands on the next session.
+
+**Disable takes two presses.** The pane's `Disable…` button only arms the
+row — a second, explicit `Yes, disable` (or `Keep`) commits it. An
+accidental click can no longer silence a pattern class; the confirm state
+lives in `$.state` and clears itself on either answer or the next poll.
 
 **Toast alarms fire on rising edges only.** A NEW trip (deny overridden is
 the headline) or a NEW tune candidate gets one toast and is never

@@ -16,6 +16,8 @@ import {
 	shouldRecompute,
 	classDisablePlan,
 	mergeDisableConfig,
+	pickClassLayout,
+	formatClassCompact,
 } from "../reflex-mod-logic.mjs";
 
 const okStats = (over = {}) => ({
@@ -220,4 +222,27 @@ test("formatClassTable: long class names truncate with ellipsis under the 42 cap
 	const { rows } = formatClassTable([{ class: "x".repeat(60), asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
 	assert.equal(rows[0][0].length, 40); // truncated to 39 chars + ellipsis, then padded to its own width
 	assert.ok(rows[0][0].endsWith("…"));
+});
+
+// -- narrow-pane layout ----------------------------------------------------------------
+
+test("pickClassLayout: table at 96+, compact below, unknown width is compact", () => {
+	assert.equal(pickClassLayout(120), "table");
+	assert.equal(pickClassLayout(96), "table");
+	assert.equal(pickClassLayout(95), "compact");
+	assert.equal(pickClassLayout(60), "compact");
+	assert.equal(pickClassLayout(undefined), "compact");
+	assert.equal(pickClassLayout(0), "compact");
+});
+test("formatClassCompact: one entry per class, name truncated, comma metrics", () => {
+	const out = formatClassCompact(tableRows);
+	assert.equal(out.length, 2);
+	assert.equal(out[0].name, "model:typesafe");
+	assert.match(out[0].metrics, /^337 asks, 30 sessions, 99% overridden, 5\/7ms, \$0\.0123$/);
+	assert.equal(out[1].metrics, "58 asks, 14 sessions, rate unlabeled, latency unlabeled, no token cost, DISABLED");
+});
+test("formatClassCompact: long class names truncate at 28", () => {
+	const out = formatClassCompact([{ class: "x".repeat(40), asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
+	assert.equal(out[0].name.length, 28);
+	assert.ok(out[0].name.endsWith("…"));
 });

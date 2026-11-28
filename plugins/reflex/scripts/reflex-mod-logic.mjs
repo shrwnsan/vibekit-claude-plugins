@@ -71,7 +71,7 @@ export function computeBandLine({ stats, trips = [] }) {
 		: "no denies overridden";
 	const candidates = Array.isArray(stats.candidates) ? stats.candidates.length : 0;
 	const cand = candidates > 0 ? `, ${candidates} tune candidate${candidates === 1 ? "" : "s"}` : "";
-	const line = `ok (asks ${asks}, ${denies}${cand})`;
+	const line = `✓ ok (asks ${asks}, ${denies}${cand})`;
 	return line.length > 120 ? line.slice(0, 117) + "…" : line;
 }
 

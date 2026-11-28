@@ -150,13 +150,14 @@ async function poll($) {
 		await $.store.set('seen', { trips, candidates: labels });
 
 		await update($, health, () => ({ ready: true, stats, trips, infos, candidates, pendingDisable: null, atMs: nowMs }));
-		// Ambient line: plain text under the prompt on the terminal's own
-		// background. Healthy → undefined CLEARS the line: the engine styles
-		// $.ui.status as a warning (⚠ + name prefix), which is correct only
-		// when there is something to warn about — silence is the healthy look.
-		const line = computeBandLine({ stats, trips });
+		// Surface routing: the warning-styled status line (⚠ + yellow, engine
+		// fixed) carries ONLY warn-states — trips, LOG=off, no log. Healthy
+		// clears it and lives in the dim PromptHint suffix instead (see the
+		// PromptHint hook): the gray metadata layer, not the warning layer.
+		const warn = stats?.status !== "ok" || trips.length > 0;
+		const line = warn ? computeBandLine({ stats, trips }) : null;
 		try {
-			$.ui.status(line ?? undefined);
+			$.ui.status(line ?? undefined); // undefined clears
 		} catch { /* status is best-effort */ }
 	} catch (err) {
 		logOnce($, 'poll failed: ' + (err?.message ?? String(err)));
@@ -261,6 +262,25 @@ export function register(on) {
 		$.clock.after(2_000, () => poll($));
 		$.clock.every(POLL_MS, () => poll($));
 		return next(e);
+	});
+
+	// Healthy ambient: appended to Claude Code's own hint line — the same dim
+	// gray family as the turn-duration text, not the warning-styled status
+	// surface. Warn-states are NOT echoed here (the status line owns them).
+	on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+		try {
+			if (!displayOn) return next(e);
+			const snap = await read($, health);
+			if (!snap.ready || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
+			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;
+			const suffix = candidates > 0 ? `reflex ok, ${candidates} tune candidates` : 'reflex ok';
+			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
+			if (!base) return next(e); // never invent a hint line where none shows
+			return next({ ...e, props: { ...e.props, hint: `${base}  ·  ${suffix}` } });
+		} catch (err) {
+			logOnce($, 'hint render: ' + (err?.message ?? String(err)));
+			return next(e);
+		}
 	});
 
 	on('command.run', { command: 'reflex-health' }, async ($) => {

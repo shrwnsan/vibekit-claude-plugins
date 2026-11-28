@@ -280,8 +280,11 @@ draws; it never gates. The gate stays the out-of-process `PreToolUse` hook,
 untouched, so a broken widget is a broken dashboard, never a broken
 boundary: any poll/render/press error is logged once and swallowed.
 
-**The ambient line.** One line under the prompt via `$.ui.status`, drawn on
-the terminal's own background — the widget deliberately does not use the
+**The ambient line.** Two layers. Healthy appends `reflex ok[, N tune
+candidates]` to Claude Code's own hint line under the prompt — the same dim
+gray as the turn-duration text. Warn-states (trips, `REFLEX_LOG=off`, no
+log) use the warning-styled status line via `$.ui.status`, drawn on the
+terminal's own background — the widget deliberately does not use the
 band strip above the prompt, whose engine styling ignores the terminal
 theme (a light band in a dark terminal). Healthy clears the line entirely
 (silence is the healthy look — the status surface is warning-styled by the

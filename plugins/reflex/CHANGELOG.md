@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.6 (2026-11-28)
+
+- Healthy state moved off the warning-styled status line (⚠ + yellow, engine
+  fixed — it cannot be recolored) and onto Claude Code's own hint line under
+  the prompt: when healthy, the widget appends `reflex ok[, N tune
+  candidates]` to the existing hint text, rendered in the same dim gray as
+  the turn-duration line. The yellow ⚠ status line now appears only for
+  warn-states — trips, `REFLEX_LOG=off`, or a missing log — where warning
+  styling is correct. Healthy clears any stale warning line. The hint
+  suffix never invents a hint line where none shows (empty prompt hints
+  stay empty).
+- Suite 100/100 unchanged; `claude plugin validate` passes.
+
 ## 0.4.5 (2026-11-28)
 
 - Fixed: same failure class as 0.4.3, next instance — the 0.4.4 narrow-pane

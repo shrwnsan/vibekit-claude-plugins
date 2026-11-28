@@ -313,11 +313,30 @@ export function register(on) {
 			const perClass = Array.isArray(snap.stats?.perClass) ? snap.stats.perClass : [];
 			if (perClass.length > 0) {
 				rows.push(Text({ weight: 'semibold', children: ['Ask classes'] }));
-				const table = formatClassTable(perClass);
-				rows.push(Text({ dimColor: true, tabular: true, children: [table.head.join('  ')] }));
-				for (const cells of table.rows) {
-					rows.push(Text({ tabular: true, children: [cells[0]] }));
-					rows.push(Text({ dimColor: true, tabular: true, children: [cells.slice(1).join('  ').trimEnd()] }));
+				const layout = pickClassLayout(e.props.bodyColumns);
+				if (layout === 'table') {
+					// Wide pane: one row per class, each row a horizontal Box —
+					// the 0.4.2 bug pushed class and numbers as two column
+					// children, stacking them on separate lines.
+					const table = formatClassTable(perClass);
+					rows.push(Text({ dimColor: true, children: [table.head.join('  ')] }));
+					for (const cells of table.rows) {
+						rows.push(Box({
+							flexDirection: 'row',
+							children: [
+								Text({ children: [cells[0]] }),
+								Text({ dimColor: true, children: [cells.slice(1).join('  ').trimEnd()] }),
+							],
+						}));
+					}
+				} else {
+					// Narrow pane (laptop, inline above the prompt): the aligned
+					// table needs ~100 columns — switch to one block per class.
+					const compact = formatClassCompact(perClass);
+					for (const c of compact) {
+						rows.push(Text({ weight: 'semibold', children: [c.name] }));
+						rows.push(Text({ dimColor: true, children: [c.metrics] }));
+					}
 				}
 				rows.push(gap());
 			}
@@ -327,13 +346,13 @@ export function register(on) {
 				rows.push(Text({ dimColor: true, children: ['Proposals only — disabling takes two presses and lands in the config file.'] }));
 				for (const c of candidates) {
 					const cls = String(c?.class ?? '');
-					const why = Array.isArray(c?.reasons) ? c.reasons.join(' · ') : '';
+					const why = Array.isArray(c?.reasons) ? c.reasons : [];
 					const confirming = snap.pendingDisable === cls;
 					rows.push(Box({
 						flexDirection: 'column',
 						children: [
 							Text({ weight: 'semibold', children: [cls] }),
-							Text({ dimColor: true, children: [why] }),
+							...why.map((r) => Text({ dimColor: true, children: ['- ' + r] })),
 							confirming
 								? Box({
 									flexDirection: 'row',

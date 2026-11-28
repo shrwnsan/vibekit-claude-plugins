@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.4 (2026-11-28)
+
+- Fixed: the pane's per-class table stacked each class name and its numbers
+  on separate lines — the row cells were pushed as two column children
+  instead of one row container, so the columns could never align with their
+  headers. Each row is now a horizontal Box.
+- Narrow-pane layout: the aligned table needs ~100 columns; on a laptop pane
+  (inline above the prompt, measured via the site's bodyColumns) the widget
+  switches to a compact block per class — semibold name, one dim comma-
+  separated metrics line (`457 asks, 30 sessions, 99% overridden, 5/7ms,
+  $0.0123`), state folded in. `pickClassLayout` picks the form (table at
+  ≥96 columns, compact below, compact when unknown).
+- Candidate reasons render as their own dim lines instead of a joined
+  middle-dot string.
+- 3 new logic tests (35); suite 95/95.
+
 ## 0.4.3 (2026-11-28)
 
 - Fixed: the 0.4.2 pane rendered blank — `formatClassTable` was called but

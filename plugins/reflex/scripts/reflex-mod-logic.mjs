@@ -210,3 +210,36 @@ export function mergeDisableConfig(rawText, field, value) {
 	config[field].push(value);
 	return { text: JSON.stringify(config, null, 2) + "\n", added: true };
 }
+
+// -- Narrow-pane layout -----------------------------------------------------------
+// The aligned table needs ~100 columns; on a laptop pane (inline above the
+// prompt, often ~60-90) it overflows into a wrapped wall. pickClassLayout
+// chooses the form from the pane's measured width; formatClassCompact renders
+// the narrow form: one semibold line per class, one dim metrics line under it
+// (comma-separated, no middot chains), state folded into the metrics.
+
+export function pickClassLayout(bodyColumns) {
+	const cols = Number(bodyColumns);
+	if (!Number.isFinite(cols) || cols <= 0) return "compact";
+	return cols >= 96 ? "table" : "compact";
+}
+
+export function formatClassCompact(perClass) {
+	const rowsIn = Array.isArray(perClass) ? perClass : [];
+	const cls = (r) => {
+		const c = String(r?.class ?? "?");
+		return c.length > 28 ? c.slice(0, 27) + "…" : c;
+	};
+	const rate = (r) => (typeof r?.overrideRate === "number" ? Math.round(r.overrideRate * 100) + "% overridden" : "rate unlabeled");
+	const lat = (r) => (r?.approvalLatencyMs ? `${r.approvalLatencyMs.p50}/${r.approvalLatencyMs.p95}ms` : "latency unlabeled");
+	const cost = (r) => (typeof r?.costUsd === "number" ? "$" + r.costUsd : "no token cost");
+	const parts = (r) => [
+		`${r?.asks ?? "—"} asks`,
+		`${r?.distinctSessions ?? "—"} sessions`,
+		rate(r),
+		lat(r),
+		cost(r),
+		...(r?.disabled ? ["DISABLED"] : []),
+	];
+	return rowsIn.map((r) => ({ name: cls(r), metrics: parts(r).join(", ") }));
+}

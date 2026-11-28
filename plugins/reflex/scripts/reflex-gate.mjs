@@ -58,12 +58,16 @@
  * Config file schema (all keys optional; unknown keys ignored):
  *   { "version": 1,
  *     "thresholds": { "deny": 0.85, "ask": 0.55 },
- *     "disabledClasses": ["inline credential (Authorization/Bearer header)"] }
+ *     "disabledClasses": ["inline credential (Authorization/Bearer header)"],
+ *     "disabledProviders": ["liquid"] }
  * disabledClasses removes a labeled pattern class from its list entirely —
  * including the secrets list, where a disabled class can let a command fall
  * through to the read-only allow (e.g. disabling ".env file" lets plain
  * `cat .env` be allowed). That is a deliberate loosening: make it in the
  * file, own it in the file. Deny classes are disable-able too — same rule.
+ * disabledProviders removes a decision-model provider from the cycle whole
+ * (a disabled provider never gates; commands still fall through to Claude
+ * Code's own classifier when every provider is gone).
  *
  * Provider presets (active = keyless or env var set):
  *   liquid   systemone  api.liquid.ai/decisions/v1/systemone   d1.1         LIQUID_API_KEY
@@ -143,6 +147,9 @@ function resolveConfig(env = process.env) {
 	const disabledClasses = new Set(
 		Array.isArray(user.disabledClasses) ? user.disabledClasses.filter((c) => typeof c === "string" && c) : []
 	);
+	const disabledProviders = new Set(
+		Array.isArray(user.disabledProviders) ? user.disabledProviders.filter((c) => typeof c === "string" && c) : []
+	);
 	const cfgDeny = Number.isFinite(Number(user.thresholds?.deny)) ? Number(user.thresholds.deny) : null;
 	const cfgAsk = Number.isFinite(Number(user.thresholds?.ask)) ? Number(user.thresholds.ask) : null;
 	// env wins over config — but only when the env value is actually numeric;
@@ -153,13 +160,14 @@ function resolveConfig(env = process.env) {
 	const denyRaw = envDeny !== undefined && envDeny !== "" && Number.isFinite(Number(envDeny)) ? Number(envDeny) : (cfgDeny ?? 0.85);
 	const askRaw = envAsk !== undefined && envAsk !== "" && Number.isFinite(Number(envAsk)) ? Number(envAsk) : (cfgAsk ?? 0.55);
 	const providers = (env.REFLEX_PROVIDERS ?? "typesafe,liquid")
-		.split(",").map((s) => s.trim()).filter((n) => specs[n]);
+		.split(",").map((s) => s.trim()).filter((n) => specs[n] && !disabledProviders.has(n));
 	return {
 		providers,
 		specs,
 		configPath,
 		configError,
 		disabledClasses,
+		disabledProviders,
 		denyP: clamp(denyRaw, 0.5, 0.99),
 		askP: clamp(askRaw, 0.3, denyRaw),
 		timeoutMs: num(env.REFLEX_TIMEOUT_MS, 3000),

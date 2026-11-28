@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.0 (2026-11-28)
+
+- **Health-widget mod** (hooks/register-health.js): a band row above the prompt
+  (`reflex: ok · denies overridden 0 · asks N · N tune candidates`, silent until
+  the first poll), toast alarms on rising edges only (new trip — deny overridden
+  is the headline — or a new tune candidate; never re-announced; seen-state
+  shared across sessions via the plugin store), and a `/reflex-health` pane:
+  per-class stats table, candidates with their reasons and **disable/dismiss
+  buttons** (disable writes the config file after the press — same file, same
+  audit trail as /reflex:tune). Observability only: the gate is untouched and
+  stays an out-of-process settings hook; the widget reads stats and draws.
+  60 s stat-gated poll (re-reads only when the log changed, 10 min floor);
+  everything fail-safe (poll/render/press errors logged once, swallowed).
+  Requires Claude Code v2.1.287+ (mods); per-mod band rows 2.1.323+.
+- Config file gains **`disabledProviders`** — remove a decision-model provider
+  from the cycle whole (same loosening semantics as disabledClasses; with
+  every provider disabled, commands fall through to Claude Code's own
+  classifier as usual). Exists so the pane's disable button works for
+  `model:<provider>` classes, not just pattern classes.
+- `/reflex:tune` marks already-disabled classes `disabled: true` and excludes
+  them from candidates — history, not a proposal.
+- Logic for the widget lives in `scripts/reflex-mod-logic.mjs` (pure, 28
+  unit tests); total suite 91 tests.
+
 ## 0.3.0 (2026-11-25)
 
 - `/reflex:tune` + `scripts/reflex-tune.mjs`: per-class ask-layer stats from the

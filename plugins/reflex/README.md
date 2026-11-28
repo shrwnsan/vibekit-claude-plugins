@@ -101,7 +101,7 @@ tail -f ~/.local/share/reflex/verdicts.jsonl
 | `REFLEX_SPEC_<N>_JSON` | – | Per-provider spec override (merged over preset) |
 | `REFLEX_THRESHOLD_DENY` | `0.85` | Max risk p ≥ → deny |
 | `REFLEX_THRESHOLD_ASK` | `0.55` | Max risk p ≥ → ask; all p ≤ 1−ask → allow |
-| `REFLEX_CONFIG` | `~/.claude/reflex-config.json` | Config file path (persistent thresholds + `disabledClasses`; see Config file below) |
+| `REFLEX_CONFIG` | `~/.claude/reflex-config.json` | Config file path (persistent thresholds + `disabledClasses`/`disabledProviders`; see Config file below) |
 | `REFLEX_TIMEOUT_MS` | `3000` | Per-provider timeout (kept tight: hooks stall tool calls) |
 | `REFLEX_MAX_FAILURES` | `3` | Consecutive failures → provider disabled |
 | `REFLEX_RECOVERY_MS` | `1800000` | Disabled-provider cooldown before a retry (30 min) |
@@ -120,7 +120,8 @@ optional, unknown keys ignored:
 {
   "version": 1,
   "thresholds": { "deny": 0.85, "ask": 0.55 },
-  "disabledClasses": [".env file"]
+  "disabledClasses": [".env file"],
+  "disabledProviders": ["liquid"]
 }
 ```
 
@@ -136,7 +137,13 @@ a trip.
 labels `/reflex:status` already prints as top pattern labels — and remove
 the class from its list whole.
 
-> **Warning: disabling a class is a deliberate loosening of the gate.** A
+`disabledProviders` entries name providers as they appear in
+`REFLEX_PROVIDERS` and remove a decision-model provider from the cycle
+whole — the same deliberate loosening as `disabledClasses`, one level up:
+with every provider disabled, model-chain commands fall through to Claude
+Code's own classifier as usual.
+
+> **Warning: disabling a class or provider is a deliberate loosening of the gate.** A
 > disabled secrets class no longer preempts the read-only allow — with
 > `".env file"` disabled, plain `cat .env` is allowed with no human in the
 > loop. Deny classes are disable-able too: a command that would hard-match
@@ -250,6 +257,11 @@ consent), approval latency where `resultTs` exists, token cost at
 - approval p95 < 1000 ms over ≥ 5 labeled asks — approved faster than a
   human could read it, the rubber-stamp signature.
 
+A class already disabled in the config — or one a disable entry can't
+express, like the read-only allow fast path — is marked `disabled: true`
+and excluded from candidates: history, not a proposal. The pane's DISABLED
+marker (next section) reads the same field.
+
 Nothing changes until you choose: the command asks which candidate to act
 on, and only your explicit choice writes. A disable lands in
 `disabledClasses` in the config file and appends a `kind:"tuning"` audit
@@ -257,6 +269,62 @@ line to the verdict log, so the loosening keeps its own accounting. Under
 `REFLEX_LOG=off` the command reports log-off and stops — there is nothing
 to tune on — and `--record` is refused outright: an audit line written
 nowhere is theater.
+
+## Health-widget mod
+
+Ships in this plugin as a mod: `hooks/register-health.js`, registered via
+the `modules` key in `hooks/hooks.json` next to the gate's `PreToolUse`
+entry. Observability only — the widget reads the verdict log's stats and
+draws; it never gates. The gate stays the out-of-process `PreToolUse` hook,
+untouched, so a broken widget is a broken dashboard, never a broken
+boundary: any poll/render/press error is logged once and swallowed.
+
+**The band row.** One line above the prompt, silent until the first poll —
+it renders nothing before there is something to say. A poll fires shortly
+after session start and then every ~60 s, stat-gated: it stats the log and
+re-runs the stats children only when the log's size/mtime changed, with a
+10-minute floor so a quiet box still re-checks trips (the children are the
+same two sidecars the CLI already ships — `reflex-tune.mjs --json` and
+`reflex-status.mjs --check` — one stats implementation, not two that drift;
+the multi-MB JSONL is never read into the widget itself). Healthy:
+
+    reflex: ok · denies overridden 0 · asks 41 · 1 tune candidate
+
+Tripping, the first trip's text (truncated at ~60 chars) renders red, with
+a `(+N)` suffix when more than one tripped:
+
+    reflex: ⚠ deny overridden — a refused command ran anyway; the hard …
+
+`REFLEX_LOG=off` renders `reflex: log off — accounting dark`; a missing
+log, `reflex: no verdicts yet`.
+
+**Toast alarms fire on rising edges only.** A NEW trip (deny overridden is
+the headline) or a NEW tune candidate gets one toast and is never
+re-announced on later polls. Seen-state persists in the plugin store and is
+shared across sessions: what another session already announced is not news.
+
+**The `/reflex-health` pane.** Per-class stats table — asks, distinct
+sessions, override rate, p50/p95 approval latency, token cost, and a
+DISABLED marker (already disabled in the config, or a class a disable entry
+can't express) — then tune candidates with their reasons and two buttons:
+
+- **disable** writes `~/.claude/reflex-config.json` after the press —
+  `disabledClasses` for pattern classes, `disabledProviders` for
+  `model:<provider>` classes — and appends the tune audit line: exactly the
+  same file and audit trail as `/reflex:tune`, no second config dialect.
+  Takes effect on the next gated command.
+- **dismiss** only marks the candidate seen; nothing else changes.
+
+Trips and INFO findings render in the pane too; on a surface that can't
+place a pane, the command says so in text instead.
+
+**Requirements and behavior notes.** Claude Code v2.1.287+ (mods); per-mod
+band rows need 2.1.323+ — older versions degrade to a shared band row.
+Headless runs (`claude -p`) draw nothing — use `reflex-status --check`
+there. After `/clear` or `/resume` the band goes quiet until the next poll
+(≤60 s). The widget never auto-applies anything: a disable happens only on
+a button press, and a hand-maintained unparseable config is refused rather
+than overwritten — "fix it by hand first".
 
 ## Thresholds are defaults, not truths
 

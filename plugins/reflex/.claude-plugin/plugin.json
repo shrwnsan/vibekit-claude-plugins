@@ -1,10 +1,11 @@
 {
   "name": "reflex",
-  "description": "Pre-classifier permission gate for Claude Code auto mode: System One decision models (TypeSafe Jev, Liquid d1, any compatible endpoint) return typed allow/ask/deny PreToolUse decisions. Fails safe: on error, silence hands the call back to Claude Code's own classifier.",
-  "version": "0.3.0",
+  "description": "Pre-classifier permission gate for Claude Code auto mode: System One decision models (TypeSafe Jev, Liquid d1, any compatible endpoint) return typed allow/ask/deny PreToolUse decisions. Fails safe: on error, silence hands the call back to Claude Code's own classifier. Ships a health-widget mod (band, trip toasts, /reflex-health pane) — observability only, it never gates.",
+  "version": "0.4.0",
   "author": {
     "name": "shrwnsan"
   },
-  "keywords": ["claude-code", "auto-mode", "permissions", "classifier", "hooks", "pretooluse", "decision-models", "jev", "typesafe", "liquid-d1", "risk", "security"],
+  "keywords": ["claude-code", "auto-mode", "permissions", "classifier", "hooks", "pretooluse", "decision-models", "jev", "typesafe", "liquid-d1", "risk", "security", "mod", "health-widget"],
+  "types": "./types/index.d.ts",
   "license": "Apache-2.0"
 }

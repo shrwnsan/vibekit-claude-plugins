@@ -280,7 +280,7 @@ export function register(on) {
 			const snap = await read($, health);
 			if (!snap.ready || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;
-			const suffix = candidates > 0 ? `reflex ok, ${candidates} tune candidates` : 'reflex ok';
+			const suffix = GLYPH.ok + ' reflex ok' + (candidates > 0 ? `, ${candidates} tune candidates` : '');
 			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
 			if (!base) return next(e); // never invent a hint line where none shows
 			return next({ ...e, props: { ...e.props, hint: `${base}  ·  ${suffix}` } });
@@ -333,6 +333,8 @@ export function register(on) {
 				}),
 				gap(),
 			];
+			const ruleWidth = Math.max(20, Math.min(60, Number(e.props.bodyColumns) || 60));
+			rows.push(Text({ dimColor: true, children: ['─'.repeat(ruleWidth)] }));
 			if (!snap.ready) {
 				rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
 				return Box({ flexDirection: 'column', padding: 1, children: rows });
@@ -342,7 +344,16 @@ export function register(on) {
 			// beside active trips would be a false all-clear).
 			const summaryLine = computeBandLine({ stats: snap.stats, trips: snap.trips });
 			if (summaryLine) rows.push(Text({ color: snap.trips.length > 0 ? 'red' : undefined, children: [summaryLine] }));
-			const perClass = Array.isArray(snap.stats?.perClass) ? snap.stats.perClass : [];
+			const candidates = Array.isArray(snap.candidates) ? snap.candidates : [];
+			const candidateClasses = new Set(candidates.map((c) => String(c?.class ?? '')));
+			// Glyph prefixes ride on the class cell itself (▲ candidate, ○
+			// disabled) so both layouts get them and the table widths account
+			// for the two extra cells automatically.
+			const perClass = (Array.isArray(snap.stats?.perClass) ? snap.stats.perClass : []).map((r) => {
+				const cls = String(r?.class ?? '');
+				const glyph = candidateClasses.has(cls) ? '▲ ' : (r?.disabled ? '○ ' : '');
+				return { ...r, class: glyph + cls };
+			});
 			if (perClass.length > 0) {
 				rows.push(Text({ weight: 'semibold', children: ['Ask classes'] }));
 				const layout = pickClassLayout(e.props.bodyColumns);
@@ -363,16 +374,21 @@ export function register(on) {
 					}
 				} else {
 					// Narrow pane (laptop, inline above the prompt): the aligned
-					// table needs ~100 columns — switch to one block per class.
+					// table needs ~100 columns — one line per class instead:
+					// semibold name padded to a fixed column, dim metrics after.
 					const compact = formatClassCompact(perClass);
 					for (const c of compact) {
-						rows.push(Text({ weight: 'semibold', children: [c.name] }));
-						rows.push(Text({ dimColor: true, children: [c.metrics] }));
+						rows.push(Box({
+							flexDirection: 'row',
+							children: [
+								Text({ weight: 'semibold', children: [c.name.padEnd(30)] }),
+								Text({ dimColor: true, children: [c.metrics] }),
+							],
+						}));
 					}
 				}
 				rows.push(gap());
 			}
-			const candidates = Array.isArray(snap.candidates) ? snap.candidates : [];
 			if (candidates.length > 0) {
 				rows.push(Text({ weight: 'semibold', children: ['Tune candidates'] }));
 				rows.push(Text({ dimColor: true, children: ['Proposals only — disabling takes two presses and lands in the config file.'] }));
@@ -410,6 +426,13 @@ export function register(on) {
 			} else {
 				rows.push(Text({ dimColor: true, children: ['No tune candidates — nothing meets the prune evidence bar.'] }));
 			}
+			rows.push(Text({ weight: 'semibold', children: ['Trips'] }));
+			if (snap.trips.length === 0) {
+				rows.push(Text({ dimColor: true, children: ['none'] }));
+			} else {
+				for (const t of snap.trips) rows.push(Text({ color: 'red', children: [GLYPH.trip + ' ' + t] }));
+			}
+			rows.push(gap());
 			if (snap.infos.length > 0) {
 				for (const i of snap.infos) rows.push(Text({ dimColor: true, children: ['INFO: ' + i] }));
 				rows.push(gap());

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.10 (2026-11-28)
+
+- Fixed: compact class rows collided with their metrics in the live pane
+  (`fastpath:secrets:.env69 asks…`) — the name column's trailing padding
+  spaces lived in a separate Text element and were trimmed at draw time.
+  Each compact row is now ONE string (alignment padding inside the string,
+  immune to trimming), class names truncate at 24 chars, and counts use
+  proper plurals (`1 ask`, `1 session`).
+
 ## 0.4.9 (2026-11-28)
 
 - Pane matches the approved mockup: glyph prefixes (▲ candidate, ○

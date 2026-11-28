@@ -378,13 +378,9 @@ export function register(on) {
 					// semibold name padded to a fixed column, dim metrics after.
 					const compact = formatClassCompact(perClass);
 					for (const c of compact) {
-						rows.push(Box({
-							flexDirection: 'row',
-							children: [
-								Text({ weight: 'semibold', children: [c.name.padEnd(30)] }),
-								Text({ dimColor: true, children: [c.metrics] }),
-							],
-						}));
+						// Single Text per row: the alignment padding lives inside
+						// the string, immune to edge-whitespace trimming.
+						rows.push(Text({ dimColor: true, children: [c.line] }));
 					}
 				}
 				rows.push(gap());

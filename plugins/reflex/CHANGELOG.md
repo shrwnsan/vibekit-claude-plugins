@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.2 (2026-11-28)
+
+- Pane visual pass: the pane opens on a **dark-charcoal surface** (its default
+  background was theme-accent — light blue in dark terminals); a **Close**
+  button (`role: dismiss`) sits in the header beside the Esc hint; the
+  per-class table renders from a fixed-column formatter
+  (`formatClassTable`, widths computed from data + headers, numbers
+  right-aligned, long class names truncated) instead of space-joined walls
+  of text; section headers use `weight: semibold`.
+- Status line: healthy now **clears** the line (silence is the healthy
+  look — `$.ui.status` is engine-styled as a warning, ⚠ prefix and all, and
+  the widget no longer repeats the plugin name the prefix already carries).
+  The line appears only for trips, `LOG=off`, or no-log states.
+- 32 logic tests green (band-line format reworded, table formatter added).
+
 ## 0.4.1 (2026-11-28)
 
 - Widget display: the ambient line moved from the band strip (engine-styled

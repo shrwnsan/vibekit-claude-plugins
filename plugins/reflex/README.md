@@ -283,7 +283,11 @@ boundary: any poll/render/press error is logged once and swallowed.
 **The ambient line.** One line under the prompt via `$.ui.status`, drawn on
 the terminal's own background — the widget deliberately does not use the
 band strip above the prompt, whose engine styling ignores the terminal
-theme (a light band in a dark terminal). Silent until the first poll. A
+theme (a light band in a dark terminal). Healthy clears the line entirely
+(silence is the healthy look — the status surface is warning-styled by the
+engine, which is correct only when something is wrong); it appears for
+trips, `REFLEX_LOG=off`, or a missing log. A first poll fires shortly
+after session start A
 poll fires shortly after session start and then every ~60 s, stat-gated:
 it stats the log and re-runs the stats children only when the log's
 size/mtime changed, with a 10-minute floor so a quiet box still re-checks

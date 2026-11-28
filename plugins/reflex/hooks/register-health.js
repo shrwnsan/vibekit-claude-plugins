@@ -108,7 +108,7 @@ async function poll($) {
 
 		if (stamp === null) {
 			await update($, health, () => ({ ...INITIAL }));
-			$.ui.status('reflex: no verdicts yet');
+			$.ui.status('no verdicts yet');
 			return;
 		}
 
@@ -150,10 +150,14 @@ async function poll($) {
 		await $.store.set('seen', { trips, candidates: labels });
 
 		await update($, health, () => ({ ready: true, stats, trips, infos, candidates, pendingDisable: null, atMs: nowMs }));
-		// Ambient line: plain text under the prompt — the terminal's own
-		// background, no band strip. Truncation handled in computeBandLine.
+		// Ambient line: plain text under the prompt on the terminal's own
+		// background. Healthy → undefined CLEARS the line: the engine styles
+		// $.ui.status as a warning (⚠ + name prefix), which is correct only
+		// when there is something to warn about — silence is the healthy look.
 		const line = computeBandLine({ stats, trips });
-		if (line) $.ui.status(line);
+		try {
+			$.ui.status(line ?? undefined);
+		} catch { /* status is best-effort */ }
 	} catch (err) {
 		logOnce($, 'poll failed: ' + (err?.message ?? String(err)));
 	} finally {
@@ -228,17 +232,6 @@ async function markCandidatesSeen($, labels) {
 	}
 }
 
-// --- drawing helpers ------------------------------------------------------------
-
-function fmtClassRow(r) {
-	const g = (k, fallback) => (r?.[k] === undefined || r?.[k] === null ? fallback : String(r[k]));
-	const rate = typeof r?.overrideRate === 'number' ? Math.round(r.overrideRate * 100) + '%' : '—';
-	const lat = r?.approvalLatencyMs ? `${r.approvalLatencyMs.p50}/${r.approvalLatencyMs.p95}ms` : 'unavailable';
-	const cost = typeof r?.costUsd === 'number' ? '$' + r.costUsd : '—';
-	const state = r?.disabled ? 'DISABLED' : '';
-	return { asks: g('asks', '—'), sessions: g('distinctSessions', '—'), rate, lat, cost, state };
-}
-
 // --- registration ------------------------------------------------------------------
 
 export function register(on) {
@@ -279,6 +272,10 @@ export function register(on) {
 				focus: true,
 				closeOnEscape: true,
 				rows: 24,
+				// Dark charcoal, not black — the pane's own default background is
+				// theme-accent (light blue in dark terminals); the operator asked
+				// for a deliberate dark surface instead. The tree draws on it.
+				backgroundColor: '#26282c',
 			});
 			return opened.isPlaced ? {} : { text: 'reflex health: ' + (opened.reason ?? 'pane not placed on this surface') };
 		} catch (err) {
@@ -287,41 +284,46 @@ export function register(on) {
 		}
 	});
 
-	// Pane body: breathing room (padding, blank spacer lines), real columns
-	// (Box rows with columnGap, not space-joined strings), dim headers, and a
-	// two-step confirm for the disable press — one accidental click can no
-	// longer silence a pattern class; it takes disable → confirm.
+	// Pane body: charcoal surface (set at open), breathing room (padding +
+	// spacer lines), a fixed-column table from formatClassTable (numbers
+	// right-aligned), dim metadata, and a two-step confirm for the disable
+	// press — one accidental click can no longer silence a pattern class.
 	on('ui.render', { component: 'Pane' }, async ($, e, next) => {
 		if (e.requestId !== PANE) return next(e);
 		try {
 			const snap = await read($, health);
 			const { Box, Text, Button } = $.ui.resolve(e);
 			const gap = () => Text({ children: [' '] });
-			const rows = [Text({ bold: true, children: ['Reflex gate health'] }), gap()];
+			const rows = [
+				Box({
+					flexDirection: 'row',
+					columnGap: 2,
+					children: [
+						Text({ weight: 'semibold', children: ['Reflex gate health'] }),
+						Text({ dimColor: true, children: ['Esc closes'] }),
+						Button({ key: 'close-pane', label: 'Close', plain: true, dimColor: true, role: 'dismiss', onPress: () => $.ui.close({ id: PANE }) }),
+					],
+				}),
+				gap(),
+			];
 			if (!snap.ready) {
 				rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
 				return Box({ flexDirection: 'column', padding: 1, children: rows });
 			}
 			const perClass = Array.isArray(snap.stats?.perClass) ? snap.stats.perClass : [];
 			if (perClass.length > 0) {
-				rows.push(Text({ bold: true, children: ['Ask classes'] }));
-				rows.push(Text({ dimColor: true, children: ['asks · sessions · rate · latency · cost · state'] }));
-				for (const r of perClass) {
-					const f = fmtClassRow(r);
-					rows.push(Box({
-						flexDirection: 'row',
-						columnGap: 2,
-						children: [
-							Text({ children: [g0(r.class)] }),
-							Text({ dimColor: true, children: [`${f.asks} · ${f.sessions} · ${f.rate} · ${f.lat} · ${f.cost}${f.state ? ' · ' + f.state : ''}`] }),
-						],
-					}));
+				rows.push(Text({ weight: 'semibold', children: ['Ask classes'] }));
+				const table = formatClassTable(perClass);
+				rows.push(Text({ dimColor: true, tabular: true, children: [table.head.join('  ')] }));
+				for (const cells of table.rows) {
+					rows.push(Text({ tabular: true, children: [cells[0]] }));
+					rows.push(Text({ dimColor: true, tabular: true, children: [cells.slice(1).join('  ').trimEnd()] }));
 				}
 				rows.push(gap());
 			}
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates : [];
 			if (candidates.length > 0) {
-				rows.push(Text({ bold: true, children: ['Tune candidates'] }));
+				rows.push(Text({ weight: 'semibold', children: ['Tune candidates'] }));
 				rows.push(Text({ dimColor: true, children: ['Proposals only — disabling takes two presses and lands in the config file.'] }));
 				for (const c of candidates) {
 					const cls = String(c?.class ?? '');
@@ -330,7 +332,7 @@ export function register(on) {
 					rows.push(Box({
 						flexDirection: 'column',
 						children: [
-							Text({ bold: true, children: [cls] }),
+							Text({ weight: 'semibold', children: [cls] }),
 							Text({ dimColor: true, children: [why] }),
 							confirming
 								? Box({
@@ -358,15 +360,14 @@ export function register(on) {
 				rows.push(Text({ dimColor: true, children: ['No tune candidates — nothing meets the prune evidence bar.'] }));
 			}
 			if (snap.trips.length > 0) {
-				rows.push(gap());
-				rows.push(Text({ color: 'red', children: ['Trips'] }));
+				rows.push(Text({ weight: 'semibold', color: 'red', children: ['Trips'] }));
 				for (const t of snap.trips) rows.push(Text({ color: 'red', children: ['· ' + t] }));
+				rows.push(gap());
 			}
 			if (snap.infos.length > 0) {
-				rows.push(gap());
 				for (const i of snap.infos) rows.push(Text({ dimColor: true, children: ['INFO: ' + i] }));
+				rows.push(gap());
 			}
-			rows.push(gap());
 			rows.push(Text({ dimColor: true, children: ['Refreshes every 60 s when the log changes. Esc closes this pane.'] }));
 			return Box({ flexDirection: 'column', padding: 1, children: rows });
 		} catch (err) {
@@ -374,8 +375,4 @@ export function register(on) {
 			return next(e);
 		}
 	});
-}
-
-function g0(v) {
-	return typeof v === 'string' && v ? v : '?';
 }

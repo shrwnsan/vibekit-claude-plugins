@@ -75,11 +75,11 @@ test("computeBandLine: log-off and no-log states", () => {
 });
 test("computeBandLine: healthy line carries asks, denies-overridden, candidates", () => {
 	const line = computeBandLine({ stats: okStats({ asks: 457, candidates: [{ class: "x", reasons: [] }, { class: "y", reasons: [] }] }) });
-	assert.match(line, /^ok \(asks 457, no denies overridden, 2 tune candidates\)$/);
+	assert.match(line, /^✓ ok \(asks 457, no denies overridden, 2 tune candidates\)$/);
 });
 test("computeBandLine: zero candidates and overridden denies word the line plainly", () => {
 	const line = computeBandLine({ stats: okStats({ asks: 41, denyOverridden: 2 }) });
-	assert.match(line, /^ok \(asks 41, 2 denies overridden\)$/);
+	assert.match(line, /^✓ ok \(asks 41, 2 denies overridden\)$/);
 });
 test("computeBandLine: trips dominate the line, first trip truncated", () => {
 	const line = computeBandLine({

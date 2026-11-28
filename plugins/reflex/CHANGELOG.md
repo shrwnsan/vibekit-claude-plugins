@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.7 (2026-11-28)
+
+- **Glyph vocabulary** in the pane (shape + label, never color alone):
+  ✓ healthy summary line at the top, ▲ on each tune candidate,
+  ⚠ on trip lines, ○ for disabled/inert. Status-line text unchanged
+  (the engine's ⚠ prefix is the glyph there); hint suffix unchanged
+  (✓ reflex ok).
+- Mockup approved by the operator before implementation; glyph set
+  deliberately limited to four (restraint), roles never encoded by
+  color.
+
 ## 0.4.6 (2026-11-28)
 
 - Healthy state moved off the warning-styled status line (⚠ + yellow, engine

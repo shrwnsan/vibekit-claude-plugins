@@ -26,7 +26,7 @@
 // re-fires after every module reload but not after /clear or /resume — the
 // next poll (≤60 s) rewrites the status line.
 import { atom, read, update } from 'claude-code';
-import { computeBandLine, diffTrips, mergeDisableConfig, classDisablePlan, formatClassTable } from '../scripts/reflex-mod-logic.mjs';
+import { computeBandLine, diffTrips, mergeDisableConfig, classDisablePlan, formatClassTable, formatClassCompact, pickClassLayout } from '../scripts/reflex-mod-logic.mjs';
 
 const PANE = 'reflex-health';
 const POLL_MS = 60_000;

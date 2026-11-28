@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.5 (2026-11-28)
+
+- Fixed: same failure class as 0.4.3, next instance — the 0.4.4 narrow-pane
+  layout called `pickClassLayout`/`formatClassCompact` without importing them
+  (live report: `pane render: pickClassLayout is not defined`). Imports added.
+- **Regression guard**: `reflex-mod-imports.test.mjs` parses the hooks module
+  and asserts every reflex-mod-logic export it calls is imported (and every
+  import is still exported) — the 0.4.3/0.4.4 failure class can no longer
+  ship, since `node --check`, `claude plugin validate`, and the logic unit
+  tests all miss it. Proven both ways in-tree (fails on the reverted import,
+  passes with it).
+- Logic tests 35; suite total 98.
+
 ## 0.4.4 (2026-11-28)
 
 - Fixed: the pane's per-class table stacked each class name and its numbers

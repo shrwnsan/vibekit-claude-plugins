@@ -71,12 +71,14 @@ agreed *allows* into the denominator — Simpson's paradox, do not repeat it):
 
 ## Pending (next sessions, in order)
 
-- **P2 — reflex 0.4.0**: ship a **mod** in the plugin (`hooks/hooks.json` +
-  module): band health line, trip toasts, analytics pane with tune controls.
-  Gate stays an out-of-process settings hook (mod = observability only —
-  mods run in-process, unsandboxed; do not move the gate in-process).
-  Poller must stat-gate the log (grew 2.0 → 3.2 MB in two days; mods
-  `$.fs.read` caps at 4 MiB).
+- **P2 — reflex 0.4.0 (this train)**: health-widget mod shipped — band row,
+  rising-edge trip/candidate toasts, `/reflex-health` pane with disable/
+  dismiss buttons. Gate untouched (out-of-process settings hook); mod is
+  observability only. Poller stat-gates the log (3.2 MB vs the 4 MiB
+  `$.fs.read` cap — the widget stats and spawns the tune child, never reads
+  the JSONL itself). Config gained `disabledProviders` (provider-level
+  disable for `model:<provider>` candidates); tune marks disabled classes
+  `disabled: true` and excludes them from candidates.
 - **Middle grounds** (thin riders on P2, not a phase): scheduled nudge
   (checkpoint cadence, opt-in) + one-press apply from toast.
 - **P3 reserved, recommended against**: in-process gate rewrite.

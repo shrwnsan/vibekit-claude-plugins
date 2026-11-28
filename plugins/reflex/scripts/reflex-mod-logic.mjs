@@ -51,23 +51,86 @@ export function parseCheckOutput(stdout, code) {
 // null = the band should render nothing (never computed / disabled).
 
 export function computeBandLine({ stats, trips = [] }) {
+	// The status line auto-prefixes the plugin name ("reflex:"), so these
+	// strings never repeat it. Healthy returns null: the widget CLEARS the
+	// line instead of occupying it — silence is the healthy look, and the
+	// warning-styled status line only appears when it has something to warn
+	// about (its ⚠ styling is the engine's, and it is correct there).
 	if (!stats || typeof stats !== "object") return null;
-	if (stats.status === "log-off") return "reflex: log off — accounting dark";
-	if (stats.status === "no-log") return "reflex: no verdicts yet";
+	if (stats.status === "log-off") return "log off (accounting dark)";
+	if (stats.status === "no-log") return "no verdicts yet";
 	if (stats.status !== "ok") return null;
 	if (trips.length > 0) {
 		const first = trips[0].length > 60 ? trips[0].slice(0, 57) + "…" : trips[0];
-		const more = trips.length > 1 ? ` (+${trips.length - 1})` : "";
-		return `reflex: ⚠ ${first}${more}`;
+		const more = trips.length > 1 ? ` (+${trips.length - 1} more)` : "";
+		return `trip — ${first}${more}`;
 	}
+	const asks = Number.isFinite(stats.asks) ? String(stats.asks) : "?";
+	const denies = Number.isFinite(stats.denyOverridden) && stats.denyOverridden > 0
+		? `${stats.denyOverridden} denies overridden`
+		: "no denies overridden";
 	const candidates = Array.isArray(stats.candidates) ? stats.candidates.length : 0;
-	const cand = candidates > 0 ? ` · ${candidates} tune candidate${candidates === 1 ? "" : "s"}` : "";
-	const asks = Number.isFinite(stats.asks) ? ` · asks ${stats.asks}` : "";
-	const denyOverridden = Number.isFinite(stats.denyOverridden)
-		? ` · denies overridden ${stats.denyOverridden}`
-		: "";
-	const line = `reflex: ok${denyOverridden}${asks}${cand}`;
+	const cand = candidates > 0 ? `, ${candidates} tune candidate${candidates === 1 ? "" : "s"}` : "";
+	const line = `ok (asks ${asks}, ${denies}${cand})`;
 	return line.length > 120 ? line.slice(0, 117) + "…" : line;
+}
+
+// -- Class table -----------------------------------------------------------------
+// Fixed-width monospace alignment for the pane's per-class table. Columns are
+// computed from the data (capped), numbers right-aligned, class left-aligned
+// and truncated — the terminal sets the typeface, the logic sets the grid.
+
+export function formatClassTable(perClass) {
+	const rowsIn = Array.isArray(perClass) ? perClass : [];
+	const cls = (r) => {
+		const c = String(r?.class ?? "?");
+		return c.length > 40 ? c.slice(0, 39) + "…" : c;
+	};
+	const rate = (r) => (typeof r?.overrideRate === "number" ? Math.round(r.overrideRate * 100) + "%" : "—");
+	const lat = (r) => (r?.approvalLatencyMs ? `${r.approvalLatencyMs.p50}/${r.approvalLatencyMs.p95}ms` : "—");
+	const cost = (r) => (typeof r?.costUsd === "number" ? "$" + r.costUsd : "—");
+	const cells = rowsIn.map((r) => ({
+		cls: cls(r),
+		asks: String(r?.asks ?? "—"),
+		sessions: String(r?.distinctSessions ?? "—"),
+		rate: rate(r),
+		latency: lat(r),
+		cost: cost(r),
+		state: r?.disabled ? "DISABLED" : "",
+	}));
+	const cap = (vals, max) => Math.min(max, Math.max(...vals.map((v) => v.length), 1));
+	// Column width includes its header — a header wider than its data would
+	// misalign the column below it.
+	const widths = {
+		cls: cap([...cells.map((c) => c.cls), "class"], 44),
+		asks: cap([...cells.map((c) => c.asks), "asks"], 6),
+		sessions: cap([...cells.map((c) => c.sessions), "sess"], 7),
+		rate: cap([...cells.map((c) => c.rate), "rate"], 6),
+		latency: cap([...cells.map((c) => c.latency), "latency"], 14),
+		cost: cap([...cells.map((c) => c.cost), "cost"], 8),
+		state: cap([...cells.map((c) => c.state), "state"], 8),
+	};
+	const head = [
+		"class".padEnd(widths.cls),
+		"asks".padStart(widths.asks),
+		"sess".padStart(widths.sessions),
+		"rate".padStart(widths.rate),
+		"latency".padEnd(widths.latency),
+		"cost".padStart(widths.cost),
+		"state".padEnd(widths.state),
+	];
+	return {
+		head,
+		rows: cells.map((c) => [
+			c.cls.padEnd(widths.cls),
+			c.asks.padStart(widths.asks),
+			c.sessions.padStart(widths.sessions),
+			c.rate.padStart(widths.rate),
+			c.latency.padEnd(widths.latency),
+			c.cost.padStart(widths.cost),
+			c.state,
+		]),
+	};
 }
 
 // -- Rising-edge diffs -------------------------------------------------------------

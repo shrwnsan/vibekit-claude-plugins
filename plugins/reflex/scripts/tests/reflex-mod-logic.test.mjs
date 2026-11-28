@@ -10,6 +10,7 @@ import {
 	parseTuneJson,
 	parseCheckOutput,
 	computeBandLine,
+	formatClassTable,
 	diffTrips,
 	diffCandidates,
 	shouldRecompute,
@@ -67,23 +68,24 @@ test("computeBandLine: never computed → null (band renders nothing)", () => {
 	assert.equal(computeBandLine({ stats: null }), null);
 });
 test("computeBandLine: log-off and no-log states", () => {
-	assert.match(computeBandLine({ stats: { status: "log-off" } }), /log off/);
-	assert.match(computeBandLine({ stats: { status: "no-log" } }), /no verdicts yet/);
+	assert.equal(computeBandLine({ stats: { status: "log-off" } }), "log off (accounting dark)");
+	assert.equal(computeBandLine({ stats: { status: "no-log" } }), "no verdicts yet");
 });
-test("computeBandLine: healthy line carries denies-overridden, asks, candidates", () => {
-	const line = computeBandLine({ stats: okStats({ asks: 457, candidates: [{ class: "x", reasons: [] }] }) });
-	assert.match(line, /^reflex: ok/);
-	assert.match(line, /denies overridden 0/);
-	assert.match(line, /asks 457/);
-	assert.match(line, /1 tune candidate$/);
+test("computeBandLine: healthy line carries asks, denies-overridden, candidates", () => {
+	const line = computeBandLine({ stats: okStats({ asks: 457, candidates: [{ class: "x", reasons: [] }, { class: "y", reasons: [] }] }) });
+	assert.match(line, /^ok \(asks 457, no denies overridden, 2 tune candidates\)$/);
+});
+test("computeBandLine: zero candidates and overridden denies word the line plainly", () => {
+	const line = computeBandLine({ stats: okStats({ asks: 41, denyOverridden: 2 }) });
+	assert.match(line, /^ok \(asks 41, 2 denies overridden\)$/);
 });
 test("computeBandLine: trips dominate the line, first trip truncated", () => {
 	const line = computeBandLine({
 		stats: okStats(),
 		trips: ["a very long trip message that goes on well past sixty characters and keeps going and going", "second trip"],
 	});
-	assert.match(line, /^reflex: ⚠ a very long trip message that goes on well past sixty/);
-	assert.match(line, /\(\+1\)$/);
+	assert.match(line, /^trip — a very long trip message that goes on well past sixty/);
+	assert.match(line, /\(\+1 more\)$/);
 });
 test("computeBandLine: overly long healthy line truncates to 120", () => {
 	const line = computeBandLine({ stats: okStats({ asks: 1, candidates: [{ class: "c".repeat(200), reasons: [] }] }) });
@@ -188,4 +190,34 @@ test("classDisablePlan: unlabeled and exotic classes → null", () => {
 	assert.equal(classDisablePlan("other", {}), null);
 	assert.equal(classDisablePlan("", {}), null);
 	assert.equal(classDisablePlan(undefined, {}), null);
+});
+
+// -- formatClassTable ---------------------------------------------------------
+
+const tableRows = [
+	{ class: "model:typesafe", asks: 337, distinctSessions: 30, overrideRate: 0.99, approvalLatencyMs: { p50: 5, p95: 7 }, costUsd: 0.0123, disabled: false },
+	{ class: "fastpath:secrets:.env file", asks: 58, distinctSessions: 14, overrideRate: null, approvalLatencyMs: null, costUsd: null, disabled: true },
+];
+test("formatClassTable: fixed columns, numbers right-aligned, class left-aligned", () => {
+	const { head, rows } = formatClassTable(tableRows);
+	assert.equal(head[0], "class".padEnd(26)); // widest class name is 26 chars
+	assert.equal(head[1], "asks"); // header counts toward column width
+	assert.equal(rows[0][1], " 337");
+	assert.equal(rows[1][1], "  58"); // width includes the "asks" header (4)
+		assert.equal(rows[1][2], "  14");
+	assert.equal(rows[0][3], " 99%");
+	assert.equal(rows[0][5], "$0.0123");
+	assert.equal(rows[1][6], "DISABLED");
+	assert.equal(rows[0][6], "");
+});
+test("formatClassTable: missing values render as em dashes in fixed cells", () => {
+	const { rows } = formatClassTable([{ class: "other", asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
+	assert.equal(rows[0][3].trim(), "—");
+	assert.equal(rows[0][4].trim(), "—");
+	assert.equal(rows[0][5].trim(), "—");
+});
+test("formatClassTable: long class names truncate with ellipsis under the 42 cap", () => {
+	const { rows } = formatClassTable([{ class: "x".repeat(60), asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
+	assert.equal(rows[0][0].length, 40); // truncated to 39 chars + ellipsis, then padded to its own width
+	assert.ok(rows[0][0].endsWith("…"));
 });

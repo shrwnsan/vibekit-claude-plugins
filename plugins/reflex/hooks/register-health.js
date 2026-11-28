@@ -1,22 +1,30 @@
-// reflex health-widget mod — band row, rising-edge toasts, /reflex-health pane.
+// reflex health-widget mod — status line, rising-edge toasts, /reflex-health pane.
 //
 // The widget READS the verdict log's stats and DRAWS. It never changes gate
-// behavior except the explicit "disable" press, which writes the user config
-// file (the same file a hand edit or /reflex:tune writes) and appends the
-// tune audit line. Everything is fail-safe: any poll/render/press error is
-// logged once via $.ui.log and swallowed — a broken widget must never spam
-// or break a session.
+// behavior except the explicit "disable" press, which requires a second
+// confirming press and writes the user config file (the same file a hand
+// edit or /reflex:tune writes) plus the tune audit line. Everything is
+// fail-safe: any poll/render/press error is logged once via $.ui.log and
+// swallowed — a broken widget must never spam or break a session.
 //
-// API notes (from the mods docs + this build's generated types): timers run
-// between turns and never start one; a ui.render hook may read but never
-// write $.state, and `read($, atom)` subscribes — a poll write redraws the
-// band and pane without any invalidate; $.process.run rejects on timeout or
-// unstartable program; $.fs.stat rejects ENOENT; $.fs.read caps at 4 MiB, so
-// the 3+ MB verdict JSONL is stat-gated here and only parsed by the tune
-// child (which streams it itself); AbovePrompt band rows stack per-mod on
-// v2.1.323+; session.start re-fires after every module reload but not after
-// /clear or /resume — $.state resets then and the next poll (≤60 s) rewrites
-// the band.
+// Surfaces: the ambient health line lives under the prompt via $.ui.status —
+// plain text on the terminal's own background (the AbovePrompt band strip is
+// engine-styled and ignores the terminal theme in dark setups, so the widget
+// stopped drawing there). Toasts unchanged. The pane is for interaction.
+//
+// Kill switch: REFLEX_HEALTH=off (env) or { "health": false } in the config
+// file turns the DISPLAY off — the gate is unaffected. Env wins over config;
+// read once per session.start (a change takes effect on the next session or
+// module reload).
+//
+// API notes (mods docs + this build's generated types): timers run between
+// turns and never start one; a ui.render hook may read but never write
+// $.state, and `read($, atom)` subscribes — a poll write redraws without any
+// invalidate; $.process.run rejects on timeout or unstartable program;
+// $.fs.stat rejects ENOENT; $.fs.read caps at 4 MiB, so the multi-MB verdict
+// JSONL is stat-gated here and parsed only by the tune child; session.start
+// re-fires after every module reload but not after /clear or /resume — the
+// next poll (≤60 s) rewrites the status line.
 import { atom, read, update } from 'claude-code';
 import { computeBandLine, diffTrips, mergeDisableConfig, classDisablePlan } from '../scripts/reflex-mod-logic.mjs';
 
@@ -24,11 +32,11 @@ const PANE = 'reflex-health';
 const POLL_MS = 60_000;
 const RECOMPUTE_MIN_MS = 10 * 60 * 1000; // quiet-box re-check floor for trips
 
-const INITIAL = { ready: false, stats: null, trips: [], infos: [], candidates: [], atMs: 0 };
-// One reactive snapshot, written ONLY by poll() and press handlers — the band
-// and pane hooks read it, which subscribes them: a write redraws both. The
-// atom ref must be inline string literals (the validator's static scan reads
-// them); they must match the manifest name and the types/index.d.ts contract.
+const INITIAL = { ready: false, stats: null, trips: [], infos: [], candidates: [], pendingDisable: null, atMs: 0 };
+// One reactive snapshot, written ONLY by poll() and press handlers — the pane
+// hook reads it, which subscribes it: a write redraws. The atom ref must be
+// inline string literals (the validator's static scan reads them); they must
+// match the manifest name and the types/index.d.ts contract.
 const health = atom({ plugin: 'reflex', key: 'health' }, INITIAL);
 
 // Module vars reset on reload — harmless: session.start re-arms the poller
@@ -36,6 +44,7 @@ const health = atom({ plugin: 'reflex', key: 'health' }, INITIAL);
 let lastStamp = null;
 let lastComputeMs = 0;
 let polling = false;
+let displayOn = true; // kill-switch verdict, decided once per session.start
 const logged = new Set();
 
 // Static analysis: `$` passes only to top-level `function` declarations, and
@@ -64,10 +73,24 @@ async function paths($) {
 	};
 }
 
+// Kill switch: env REFLEX_HEALTH=off wins; config key "health": false | "off"
+// is the persistent form. Missing config or key → on. Anything unreadable →
+// on (fail toward visible, since the gate itself is unaffected either way).
+async function displayEnabled($) {
+	if ((await $.env.get('REFLEX_HEALTH')) === 'off') return false;
+	const p = await paths($);
+	try {
+		const cfg = JSON.parse(await $.fs.read(p.cfg));
+		return !(cfg?.health === false || cfg?.health === 'off');
+	} catch {
+		return true;
+	}
+}
+
 // --- the poll: stat-gate, then recompute stats + trips ----------------------
 
 async function poll($) {
-	if (polling) return;
+	if (polling || !displayOn) return;
 	polling = true;
 	try {
 		const p = await paths($);
@@ -85,6 +108,7 @@ async function poll($) {
 
 		if (stamp === null) {
 			await update($, health, () => ({ ...INITIAL }));
+			$.ui.status('reflex: no verdicts yet');
 			return;
 		}
 
@@ -125,7 +149,11 @@ async function poll($) {
 		}
 		await $.store.set('seen', { trips, candidates: labels });
 
-		await update($, health, () => ({ ready: true, stats, trips, infos, candidates, atMs: nowMs }));
+		await update($, health, () => ({ ready: true, stats, trips, infos, candidates, pendingDisable: null, atMs: nowMs }));
+		// Ambient line: plain text under the prompt — the terminal's own
+		// background, no band strip. Truncation handled in computeBandLine.
+		const line = computeBandLine({ stats, trips });
+		if (line) $.ui.status(line);
 	} catch (err) {
 		logOnce($, 'poll failed: ' + (err?.message ?? String(err)));
 	} finally {
@@ -133,8 +161,8 @@ async function poll($) {
 	}
 }
 
-// Module-level forward references to the pure helpers (imported above) — the
-// runtime gate keeps poll() honest about when to spawn children.
+// Module-level gate for the poll's recompute decision (pure, from logic's
+// rule): size/mtime change, first run, or aged past the quiet-box floor.
 import { parseTuneJson, parseCheckOutput } from '../scripts/reflex-mod-logic.mjs';
 function shouldRecomputeNow(prevStamp, stamp, ageMs) {
 	return Boolean(stamp == null || prevStamp == null || stamp.size !== prevStamp.size || stamp.mtimeMs !== prevStamp.mtimeMs) ||
@@ -207,7 +235,8 @@ function fmtClassRow(r) {
 	const rate = typeof r?.overrideRate === 'number' ? Math.round(r.overrideRate * 100) + '%' : '—';
 	const lat = r?.approvalLatencyMs ? `${r.approvalLatencyMs.p50}/${r.approvalLatencyMs.p95}ms` : 'unavailable';
 	const cost = typeof r?.costUsd === 'number' ? '$' + r.costUsd : '—';
-	return [g('class', '?'), g('asks', '-'), g('distinctSessions', '-'), rate, lat, cost, r?.disabled ? 'DISABLED' : ''].join('   ').trimEnd();
+	const state = r?.disabled ? 'DISABLED' : '';
+	return { asks: g('asks', '—'), sessions: g('distinctSessions', '—'), rate, lat, cost, state };
 }
 
 // --- registration ------------------------------------------------------------------
@@ -216,6 +245,17 @@ export function register(on) {
 	// session.start: ONE hook total (a second matcher-less one refuses to
 	// load). Fires before the first prompt and again after every reload.
 	on('session.start', async ($, e, next) => {
+		try {
+			displayOn = await displayEnabled($);
+		} catch (err) {
+			displayOn = true; // fail toward visible; the gate is unaffected anyway
+			logOnce($, 'kill-switch read: ' + (err?.message ?? String(err)));
+		}
+		if (!displayOn) {
+			try { $.ui.status(undefined); } catch { /* nothing to clear */ }
+			logOnce($, 'display off (REFLEX_HEALTH=off or config health:false) — gate unaffected');
+			return next(e);
+		}
 		try {
 			await $.command.register({
 				name: 'reflex-health',
@@ -231,6 +271,7 @@ export function register(on) {
 	});
 
 	on('command.run', { command: 'reflex-health' }, async ($) => {
+		if (!displayOn) return { text: 'reflex health: display is off (REFLEX_HEALTH=off or config health:false) — the gate is unaffected' };
 		try {
 			const opened = await $.ui.open({
 				id: PANE,
@@ -246,72 +287,95 @@ export function register(on) {
 		}
 	});
 
-	// Band row: silent (next(e)) until the first successful poll. computeBandLine
-	// carries the trip text (truncated); red when anything is tripping.
-	on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-		try {
-			const snap = await read($, health);
-			if (!snap.ready) return next(e);
-			const line = computeBandLine({ stats: snap.stats, trips: snap.trips });
-			if (!line) return next(e);
-			const { Text } = $.ui.resolve(e);
-			return Text({
-				children: [line],
-				color: snap.trips.length > 0 ? 'red' : undefined,
-				dimColor: snap.trips.length === 0,
-			});
-		} catch (err) {
-			logOnce($, 'band render: ' + (err?.message ?? String(err)));
-			return next(e);
-		}
-	});
-
-	// Pane body: per-class table, candidate rows with disable/dismiss, trips.
+	// Pane body: breathing room (padding, blank spacer lines), real columns
+	// (Box rows with columnGap, not space-joined strings), dim headers, and a
+	// two-step confirm for the disable press — one accidental click can no
+	// longer silence a pattern class; it takes disable → confirm.
 	on('ui.render', { component: 'Pane' }, async ($, e, next) => {
 		if (e.requestId !== PANE) return next(e);
 		try {
 			const snap = await read($, health);
 			const { Box, Text, Button } = $.ui.resolve(e);
-			const rows = [Text({ children: ['reflex gate health' + (snap.ready ? '' : ' — no data yet (first poll within a minute)')] })];
-			if (snap.ready) {
-				const perClass = Array.isArray(snap.stats?.perClass) ? snap.stats.perClass : [];
-				if (perClass.length > 0) {
-					rows.push(Text({ dimColor: true, children: ['class   asks   sessions   rate   latency   cost   state'] }));
-					for (const r of perClass) rows.push(Text({ children: [fmtClassRow(r)] }));
+			const gap = () => Text({ children: [' '] });
+			const rows = [Text({ bold: true, children: ['Reflex gate health'] }), gap()];
+			if (!snap.ready) {
+				rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
+				return Box({ flexDirection: 'column', padding: 1, children: rows });
+			}
+			const perClass = Array.isArray(snap.stats?.perClass) ? snap.stats.perClass : [];
+			if (perClass.length > 0) {
+				rows.push(Text({ bold: true, children: ['Ask classes'] }));
+				rows.push(Text({ dimColor: true, children: ['asks · sessions · rate · latency · cost · state'] }));
+				for (const r of perClass) {
+					const f = fmtClassRow(r);
+					rows.push(Box({
+						flexDirection: 'row',
+						columnGap: 2,
+						children: [
+							Text({ children: [g0(r.class)] }),
+							Text({ dimColor: true, children: [`${f.asks} · ${f.sessions} · ${f.rate} · ${f.lat} · ${f.cost}${f.state ? ' · ' + f.state : ''}`] }),
+						],
+					}));
 				}
-				const candidates = Array.isArray(snap.candidates) ? snap.candidates : [];
-				if (candidates.length > 0) {
-					rows.push(Text({ dimColor: true, children: ['candidates — proposals only, nothing changes without a press:'] }));
-					for (const c of candidates) {
-						const cls = String(c?.class ?? '');
-						const why = Array.isArray(c?.reasons) ? c.reasons.join(' · ') : '';
-						rows.push(Box({
-							flexDirection: 'column',
-							children: [
-								Text({ children: [cls] }),
-								Box({
+				rows.push(gap());
+			}
+			const candidates = Array.isArray(snap.candidates) ? snap.candidates : [];
+			if (candidates.length > 0) {
+				rows.push(Text({ bold: true, children: ['Tune candidates'] }));
+				rows.push(Text({ dimColor: true, children: ['Proposals only — disabling takes two presses and lands in the config file.'] }));
+				for (const c of candidates) {
+					const cls = String(c?.class ?? '');
+					const why = Array.isArray(c?.reasons) ? c.reasons.join(' · ') : '';
+					const confirming = snap.pendingDisable === cls;
+					rows.push(Box({
+						flexDirection: 'column',
+						children: [
+							Text({ bold: true, children: [cls] }),
+							Text({ dimColor: true, children: [why] }),
+							confirming
+								? Box({
 									flexDirection: 'row',
 									columnGap: 2,
 									children: [
-										Button({ key: 'disable-' + cls, label: 'disable', onPress: () => disableClass($, cls) }),
-										Button({ key: 'dismiss-' + cls, label: 'dismiss', dimColor: true, onPress: () => markCandidatesSeen($, [cls]) }),
-										Text({ dimColor: true, children: [why] }),
+										Text({ children: ['Disable this class?'] }),
+										Button({ key: 'confirm-disable-' + cls, label: 'Yes, disable', onPress: async () => { await update($, health, (s) => ({ ...s, pendingDisable: null })); await disableClass($, cls); } }),
+										Button({ key: 'cancel-disable-' + cls, label: 'Keep', plain: true, dimColor: true, onPress: () => update($, health, (s) => ({ ...s, pendingDisable: null })) }),
+									],
+								})
+								: Box({
+									flexDirection: 'row',
+									columnGap: 2,
+									children: [
+										Button({ key: 'disable-' + cls, label: 'Disable…', onPress: () => update($, health, (s) => ({ ...s, pendingDisable: cls })) }),
+										Button({ key: 'dismiss-' + cls, label: 'Dismiss', plain: true, dimColor: true, onPress: () => markCandidatesSeen($, [cls]) }),
 									],
 								}),
-							],
-						}));
-					}
-				} else {
-					rows.push(Text({ dimColor: true, children: ['no tune candidates — nothing meets the prune evidence bar'] }));
+							gap(),
+						],
+					}));
 				}
-				for (const t of snap.trips) rows.push(Text({ color: 'red', children: ['TRIP: ' + t] }));
-				for (const i of snap.infos) rows.push(Text({ dimColor: true, children: ['INFO: ' + i] }));
-				rows.push(Text({ dimColor: true, children: ['refresh: automatic (60 s poll when the log changes)'] }));
+			} else {
+				rows.push(Text({ dimColor: true, children: ['No tune candidates — nothing meets the prune evidence bar.'] }));
 			}
-			return Box({ flexDirection: 'column', children: rows });
+			if (snap.trips.length > 0) {
+				rows.push(gap());
+				rows.push(Text({ color: 'red', children: ['Trips'] }));
+				for (const t of snap.trips) rows.push(Text({ color: 'red', children: ['· ' + t] }));
+			}
+			if (snap.infos.length > 0) {
+				rows.push(gap());
+				for (const i of snap.infos) rows.push(Text({ dimColor: true, children: ['INFO: ' + i] }));
+			}
+			rows.push(gap());
+			rows.push(Text({ dimColor: true, children: ['Refreshes every 60 s when the log changes. Esc closes this pane.'] }));
+			return Box({ flexDirection: 'column', padding: 1, children: rows });
 		} catch (err) {
 			logOnce($, 'pane render: ' + (err?.message ?? String(err)));
 			return next(e);
 		}
 	});
+}
+
+function g0(v) {
+	return typeof v === 'string' && v ? v : '?';
 }

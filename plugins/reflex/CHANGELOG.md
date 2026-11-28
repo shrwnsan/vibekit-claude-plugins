@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.9 (2026-11-28)
+
+- Pane matches the approved mockup: glyph prefixes (▲ candidate, ○
+  disabled) ride on the class cell in both layouts; the narrow layout puts
+  the class name and its dim metrics on one line (fixed-column name, not
+  stacked); a dim divider rule sits under the header; the Trips section is
+  always present ("none" when clean, ⚠ lines when tripping); the hint
+  suffix gains its ✓ glyph (`✓ reflex ok[, N tune candidates]`).
+- 3 new logic tests for formatClassCompact/pickClassLayout; suite 102/102.
+
 ## 0.4.8 (2026-11-28)
 
 - Fixed: 0.4.7 shipped the glyph-vocabulary comment without the `GLYPH` map

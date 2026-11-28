@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.3 (2026-11-28)
+
+- Fixed: the 0.4.2 pane rendered blank — `formatClassTable` was called but
+  never imported into the hooks module (a runtime ReferenceError the pane's
+  fail-safe turned into an empty pane, reported live as `pane render:
+  formatClassTable is not defined`). Import added; a sibling sweep checked
+  every other call resolves. Tests 95/95 unchanged; `claude plugin validate`
+  passes. (Lesson noted: static validation traces $-API calls, not local
+  identifiers — a render-path ReferenceError only shows up live.)
+
 ## 0.4.2 (2026-11-28)
 
 - Pane visual pass: the pane opens on a **dark-charcoal surface** (its default

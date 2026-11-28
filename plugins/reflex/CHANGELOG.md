@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.8 (2026-11-28)
+
+- Fixed: 0.4.7 shipped the glyph-vocabulary comment without the `GLYPH` map
+  it documented — every pane with a candidate or trip hit
+  `GLYPH.candidate is not defined` at render time, and the fail-safe turned
+  the pane blank in exactly the states that matter (caught by the automated
+  security review after ship). Map defined at module scope; dead
+  `candidateClasses` set removed.
+- Fixed the false all-clear beside it: the pane's ✓ summary line passed
+  `trips: []`, rendering a healthy ✓ even with active trips. The summary
+  now passes the real trips — ✓ healthy form with none, ⚠ red trip form
+  with active trips (replacing the duplicated Trips section).
+- Static guards extended (reflex-mod-imports.test.mjs): the GLYPH map must
+  be defined with every used key present, and the pane summary must pass
+  the real trips — both failure modes now fail CI.
+
 ## 0.4.7 (2026-11-28)
 
 - **Glyph vocabulary** in the pane (shape + label, never color alone):

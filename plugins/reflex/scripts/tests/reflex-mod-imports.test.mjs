@@ -54,3 +54,25 @@ test("every imported binding is actually exported by reflex-mod-logic.mjs", () =
 	const stale = [...importBindings].filter((name) => !logicExports.includes(name));
 	assert.deepEqual(stale, [], `imported from reflex-mod-logic.mjs but not exported (renamed or removed?): ${stale.join(", ")}`);
 });
+
+// -- glyph-map + summary static checks (0.4.8) ---------------------------------
+// The 0.4.7 bug class: a comment documenting the GLYPH map shipped without
+// the map itself — every GLYPH.<key> use then threw at render time, and the
+// fail-safe turned the pane blank exactly in candidate/trip states. Static
+// checks: the map must be defined, every used key must exist, and the pane
+// summary must pass the real trips (a ✓ beside active trips = false
+// all-clear).
+
+test("GLYPH map is defined at module scope and every used key exists", () => {
+	const defMatch = glue.match(/const GLYPH = \{([^}]+)\}/);
+	assert.ok(defMatch, "const GLYPH = {...} must be defined in register-health.js");
+	const keys = [...defMatch[1].matchAll(/(\w+)\s*:/g)].map((m) => m[1]);
+	const uses = [...glue.matchAll(/GLYPH\.(\w+)/g)].map((m) => m[1]);
+	const unknown = [...new Set(uses)].filter((k) => !keys.includes(k));
+	assert.deepEqual(unknown, [], `GLYPH.<key> used but not defined: ${unknown.join(", ")}`);
+});
+
+test("pane summary passes the real trips to computeBandLine (no false all-clear)", () => {
+	assert.match(glue, /computeBandLine\(\{ stats: snap\.stats, trips: snap\.trips \}\)/);
+	assert.doesNotMatch(glue, /trips: \[\] \}\)/);
+});

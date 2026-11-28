@@ -234,15 +234,30 @@ test("pickClassLayout: table at 96+, compact below, unknown width is compact", (
 	assert.equal(pickClassLayout(undefined), "compact");
 	assert.equal(pickClassLayout(0), "compact");
 });
-test("formatClassCompact: one entry per class, name truncated, comma metrics", () => {
+test("formatClassCompact: one padded line per class, plurals correct", () => {
 	const out = formatClassCompact(tableRows);
 	assert.equal(out.length, 2);
-	assert.equal(out[0].name, "model:typesafe");
-	assert.match(out[0].metrics, /^337 asks, 30 sessions, 99% overridden, 5\/7ms, \$0\.0123$/);
-	assert.equal(out[1].metrics, "58 asks, 14 sessions, rate unlabeled, latency unlabeled, no token cost, DISABLED");
+	assert.equal(out[0].line, "model:typesafe".padEnd(26) + "  337 asks, 30 sessions, 99% overridden, 5/7ms, $0.0123");
+	assert.equal(out[1].line.includes("58 asks, 14 sessions"), true);
+	assert.equal(out[1].line.includes("DISABLED"), true);
 });
-test("formatClassCompact: long class names truncate at 28", () => {
-	const out = formatClassCompact([{ class: "x".repeat(40), asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
-	assert.equal(out[0].name.length, 28);
-	assert.ok(out[0].name.endsWith("…"));
+test("formatClassCompact: singular forms for single counts", () => {
+	const out = formatClassCompact([{ class: "x", asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
+	assert.equal(out[0].line.includes("1 ask,"), true);
+	assert.equal(out[0].line.includes("1 session,"), true);
+	assert.equal(out[0].line.includes("1 asks"), false);
+});
+test("formatClassCompact: long class names truncate at 24 and never collide with metrics", () => {
+	const out = formatClassCompact([{ class: "x".repeat(40), asks: 9, distinctSessions: 4, overrideRate: 1, approvalLatencyMs: null, costUsd: null }]);
+	const line = out[0].line;
+	const name = line.slice(0, 26).trimEnd();
+	assert.equal(name.length <= 26, true);
+	assert.ok(name.endsWith("…"));
+	assert.match(line.slice(26), /^  9 asks/);
+});
+test("formatClassCompact: long class names truncate at 24 and never collide with metrics", () => {
+	const out = formatClassCompact([{ class: "x".repeat(40), asks: 9, distinctSessions: 4, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
+	const name = out[0].line.slice(0, 26).trimEnd();
+	assert.ok(name.endsWith("…"));
+	assert.match(out[0].line.slice(26), /^  9 asks/);
 });

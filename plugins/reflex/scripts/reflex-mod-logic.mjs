@@ -225,21 +225,30 @@ export function pickClassLayout(bodyColumns) {
 }
 
 export function formatClassCompact(perClass) {
+	// ONE string per class: the pane renders each line as a single Text, so
+	// the column padding lives INSIDE the string (edge-whitespace of a Text
+	// element is trimmed at draw time — per-cell padEnd spaces would collapse
+	// and the metrics would collide with the name, as seen live in 0.4.9).
 	const rowsIn = Array.isArray(perClass) ? perClass : [];
+	const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 	const cls = (r) => {
 		const c = String(r?.class ?? "?");
-		return c.length > 28 ? c.slice(0, 27) + "…" : c;
+		return c.length > 24 ? c.slice(0, 23) + "…" : c;
 	};
 	const rate = (r) => (typeof r?.overrideRate === "number" ? Math.round(r.overrideRate * 100) + "% overridden" : "rate unlabeled");
 	const lat = (r) => (r?.approvalLatencyMs ? `${r.approvalLatencyMs.p50}/${r.approvalLatencyMs.p95}ms` : "latency unlabeled");
 	const cost = (r) => (typeof r?.costUsd === "number" ? "$" + r.costUsd : "no token cost");
-	const parts = (r) => [
-		`${r?.asks ?? "—"} asks`,
-		`${r?.distinctSessions ?? "—"} sessions`,
-		rate(r),
-		lat(r),
-		cost(r),
-		...(r?.disabled ? ["DISABLED"] : []),
-	];
-	return rowsIn.map((r) => ({ name: cls(r), metrics: parts(r).join(", ") }));
+	return rowsIn.map((r) => ({
+		line:
+			cls(r).padEnd(26) +
+			"  " +
+			[
+				plural(Number(r?.asks) || 0, "ask"),
+				plural(Number(r?.distinctSessions) || 0, "session"),
+				rate(r),
+				lat(r),
+				cost(r),
+				...(r?.disabled ? ["DISABLED"] : []),
+			].join(", "),
+	}));
 }

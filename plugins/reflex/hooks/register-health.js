@@ -234,6 +234,9 @@ async function markCandidatesSeen($, labels) {
 }
 
 // Glyph vocabulary (shape + label, never color alone):
+const GLYPH = { ok: '✓', candidate: '▲', trip: '⚠', disabled: '○' };
+//   ✓ healthy   ▲ tune candidate (actionable proposal)
+//   ⚠ trip      ○ disabled / inert
 //   ✓ healthy   ▲ tune candidate (actionable proposal)
 //   ⚠ trip      ○ disabled / inert
 
@@ -334,11 +337,11 @@ export function register(on) {
 				rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
 				return Box({ flexDirection: 'column', padding: 1, children: rows });
 			}
-			// Healthy summary with the ✓ glyph (trips render in their own
-			// section below — the summary stays the stats-only form).
-			const summaryLine = computeBandLine({ stats: snap.stats, trips: [] });
-			if (summaryLine) rows.push(Text({ children: [summaryLine] }));
-			rows.push(gap());
+			// Summary line: ✓ healthy form with zero trips, ⚠ trip form with
+			// active trips (trips: real list, never an empty stand-in — a ✓
+			// beside active trips would be a false all-clear).
+			const summaryLine = computeBandLine({ stats: snap.stats, trips: snap.trips });
+			if (summaryLine) rows.push(Text({ color: snap.trips.length > 0 ? 'red' : undefined, children: [summaryLine] }));
 			const perClass = Array.isArray(snap.stats?.perClass) ? snap.stats.perClass : [];
 			if (perClass.length > 0) {
 				rows.push(Text({ weight: 'semibold', children: ['Ask classes'] }));
@@ -373,7 +376,6 @@ export function register(on) {
 			if (candidates.length > 0) {
 				rows.push(Text({ weight: 'semibold', children: ['Tune candidates'] }));
 				rows.push(Text({ dimColor: true, children: ['Proposals only — disabling takes two presses and lands in the config file.'] }));
-				const candidateClasses = new Set(candidates.map((c) => String(c?.class ?? '')));
 				for (const c of candidates) {
 					const cls = String(c?.class ?? '');
 					const why = Array.isArray(c?.reasons) ? c.reasons : [];
@@ -407,11 +409,6 @@ export function register(on) {
 				}
 			} else {
 				rows.push(Text({ dimColor: true, children: ['No tune candidates — nothing meets the prune evidence bar.'] }));
-			}
-			if (snap.trips.length > 0) {
-				rows.push(Text({ weight: 'semibold', color: 'red', children: ['Trips'] }));
-				for (const t of snap.trips) rows.push(Text({ color: 'red', children: [GLYPH.trip + ' ' + t] }));
-				rows.push(gap());
 			}
 			if (snap.infos.length > 0) {
 				for (const i of snap.infos) rows.push(Text({ dimColor: true, children: ['INFO: ' + i] }));

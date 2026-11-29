@@ -32,7 +32,7 @@ const PANE = 'reflex-health';
 const POLL_MS = 60_000;
 const RECOMPUTE_MIN_MS = 10 * 60 * 1000; // quiet-box re-check floor for trips
 
-const INITIAL = { ready: false, stats: null, trips: [], infos: [], candidates: [], pendingDisable: null, atMs: 0 };
+const INITIAL = { ready: false, stats: null, trips: [], infos: [], candidates: [], pendingDisable: null, namesExpanded: false, atMs: 0 };
 // One reactive snapshot, written ONLY by poll() and press handlers — the pane
 // hook reads it, which subscribes it: a write redraws. The atom ref must be
 // inline string literals (the validator's static scan reads them); they must
@@ -149,7 +149,7 @@ async function poll($) {
 		}
 		await $.store.set('seen', { trips, candidates: labels });
 
-		await update($, health, () => ({ ready: true, stats, trips, infos, candidates, pendingDisable: null, atMs: nowMs }));
+		await update($, health, (s) => ({ ...s, ready: true, stats, trips, infos, candidates, pendingDisable: null, atMs: nowMs }));
 		// Surface routing: the warning-styled status line (⚠ + yellow, engine
 		// fixed) carries ONLY warn-states — trips, LOG=off, no log. Healthy
 		// clears it and lives in the dim PromptHint suffix instead (see the
@@ -357,11 +357,48 @@ export function register(on) {
 			if (perClass.length > 0) {
 				rows.push(Text({ weight: 'semibold', children: ['Ask classes'] }));
 				const layout = pickClassLayout(e.props.bodyColumns);
-				if (layout === 'table') {
-					// Wide pane: one row per class, each row a horizontal Box —
-					// the 0.4.2 bug pushed class and numbers as two column
-					// children, stacking them on separate lines.
-					const table = formatClassTable(perClass);
+				const namesExpanded = snap.namesExpanded === true;
+				rows.push(Box({
+					flexDirection: 'row',
+					columnGap: 2,
+					children: [
+						Text({ weight: 'semibold', children: ['Ask classes'] }),
+						// Chevron toggle (interaction glyph, distinct from the
+						// state glyphs): truncated one-liners by default, full
+						// wrapped names on demand.
+						Button({
+							key: 'toggle-names',
+							label: (namesExpanded ? '▾' : '▸') + ' names',
+							plain: true,
+							dimColor: true,
+							onPress: () => update($, health, (s) => ({ ...s, namesExpanded: !(s.namesExpanded === true) })),
+						}),
+					],
+				}));
+				if (namesExpanded) {
+					// Expanded: full class names (glyph included), wrapped to
+					// the pane, metrics stacked dim beneath each.
+					for (const r of perClass) {
+						rows.push(Text({ weight: 'semibold', wrap: 'wrap', children: [r.class] }));
+						rows.push(Text({ dimColor: true, wrap: 'wrap', children: [formatClassCompact([r])[0].line.trim()] }));
+					}
+				} else if (layout === 'compact') {
+					// Very narrow pane (<70 columns): the aligned table can't
+					// fit — one dim single-string line per class instead.
+					const compact = formatClassCompact(perClass);
+					for (const c of compact) {
+						rows.push(Text({ dimColor: true, children: [c.line] }));
+					}
+				} else {
+					// table (≥96 cols) / narrow-table (70-95): one row per
+					// class, each row a horizontal Box. The narrow variant
+					// drops the latency column and gives the class cell the
+					// remaining budget, so the aligned table survives laptop
+					// widths (13" inline panes) instead of collapsing.
+					const budget = layout === 'narrow-table'
+						? Math.max(0, Number(e.props.bodyColumns) - 6)
+						: undefined;
+					const table = formatClassTable(perClass, budget);
 					rows.push(Text({ dimColor: true, children: [table.head.join('  ')] }));
 					for (const cells of table.rows) {
 						rows.push(Box({
@@ -371,16 +408,6 @@ export function register(on) {
 								Text({ dimColor: true, children: [cells.slice(1).join('  ').trimEnd()] }),
 							],
 						}));
-					}
-				} else {
-					// Narrow pane (laptop, inline above the prompt): the aligned
-					// table needs ~100 columns — one line per class instead:
-					// semibold name padded to a fixed column, dim metrics after.
-					const compact = formatClassCompact(perClass);
-					for (const c of compact) {
-						// Single Text per row: the alignment padding lives inside
-						// the string, immune to edge-whitespace trimming.
-						rows.push(Text({ dimColor: true, children: [c.line] }));
 					}
 				}
 				rows.push(gap());

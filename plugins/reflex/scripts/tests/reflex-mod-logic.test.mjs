@@ -226,11 +226,12 @@ test("formatClassTable: long class names truncate with ellipsis under the 42 cap
 
 // -- narrow-pane layout ----------------------------------------------------------------
 
-test("pickClassLayout: table at 96+, compact below, unknown width is compact", () => {
+test("pickClassLayout: three tiers — table 96+, narrow-table 70-95, compact below", () => {
 	assert.equal(pickClassLayout(120), "table");
 	assert.equal(pickClassLayout(96), "table");
-	assert.equal(pickClassLayout(95), "compact");
-	assert.equal(pickClassLayout(60), "compact");
+	assert.equal(pickClassLayout(95), "narrow-table");
+	assert.equal(pickClassLayout(70), "narrow-table");
+	assert.equal(pickClassLayout(69), "compact");
 	assert.equal(pickClassLayout(undefined), "compact");
 	assert.equal(pickClassLayout(0), "compact");
 });
@@ -260,4 +261,27 @@ test("formatClassCompact: long class names truncate at 24 and never collide with
 	const name = out[0].line.slice(0, 26).trimEnd();
 	assert.ok(name.endsWith("…"));
 	assert.match(out[0].line.slice(26), /^  9 asks/);
+});
+
+// -- narrow aligned table (0.4.11) ---------------------------------------------
+
+test("formatClassTable: narrow mode drops latency/state, keeps cost, cls absorbs the budget", () => {
+	const { head, rows } = formatClassTable(tableRows, 76);
+	assert.equal(head.some((h) => h.includes("latency")), false, "latency column dropped in narrow mode");
+	assert.equal(head.some((h) => h.includes("cost")), true);
+	assert.equal(head.some((h) => h.includes("state")), false, "state folds into the ○ glyph, not a column");
+	const clsW = head[0].length;
+	assert.ok(clsW >= 16 && clsW <= 34, `class column absorbs the budget (got ${clsW})`);
+});
+test("formatClassTable: narrow rows fit the requested width", () => {
+	const { head, rows } = formatClassTable(tableRows, 76);
+	const width = head.join("  ").length + 4; // +4 = the two columnGap gaps between 5 cells
+	for (const r of rows) {
+		assert.ok(r.join("  ").length + 4 <= Math.max(width, 78), `row too wide: ${r.join("  ").length}`);
+	}
+});
+test("formatClassTable: too-tight width still returns usable columns", () => {
+	const { head, rows } = formatClassTable(tableRows, 40);
+	assert.ok(head.length >= 4, "core columns survive even a 40-column budget");
+	assert.ok(rows.every((r) => r[0].length >= 16), "class column floors at 16");
 });

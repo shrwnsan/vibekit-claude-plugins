@@ -80,8 +80,15 @@ export function computeBandLine({ stats, trips = [] }) {
 // computed from the data (capped), numbers right-aligned, class left-aligned
 // and truncated — the terminal sets the typeface, the logic sets the grid.
 
-export function formatClassTable(perClass) {
+export function formatClassTable(perClass, maxWidth) {
+	// maxWidth (pane body columns, minus padding) selects the column set:
+	//   full  (default, ~111 cols incl. gaps): latency + cost + state
+	//   narrow (maxWidth given): latency dropped, state folded into the ○
+	//   glyph in the class cell, class column absorbs whatever is left —
+	//   the aligned table survives laptop widths instead of collapsing to
+	//   stacked blocks. Returns null when even the narrow set can't fit.
 	const rowsIn = Array.isArray(perClass) ? perClass : [];
+	const narrow = Number.isFinite(maxWidth) && maxWidth > 0;
 	const cls = (r) => {
 		const c = String(r?.class ?? "?");
 		return c.length > 40 ? c.slice(0, 39) + "…" : c;
@@ -89,47 +96,61 @@ export function formatClassTable(perClass) {
 	const rate = (r) => (typeof r?.overrideRate === "number" ? Math.round(r.overrideRate * 100) + "%" : "—");
 	const lat = (r) => (r?.approvalLatencyMs ? `${r.approvalLatencyMs.p50}/${r.approvalLatencyMs.p95}ms` : "—");
 	const cost = (r) => (typeof r?.costUsd === "number" ? "$" + r.costUsd : "—");
-	const cells = rowsIn.map((r) => ({
-		cls: cls(r),
-		asks: String(r?.asks ?? "—"),
-		sessions: String(r?.distinctSessions ?? "—"),
-		rate: rate(r),
-		latency: lat(r),
-		cost: cost(r),
-		state: r?.disabled ? "DISABLED" : "",
-	}));
+	const cells = rowsIn.map((r) => {
+		const base = {
+			cls: cls(r),
+			asks: String(r?.asks ?? "—"),
+			sessions: String(r?.distinctSessions ?? "—"),
+			rate: rate(r),
+			cost: cost(r),
+			state: r?.disabled ? "DISABLED" : "",
+		};
+		return narrow ? base : { ...base, latency: lat(r) };
+	});
 	const cap = (vals, max) => Math.min(max, Math.max(...vals.map((v) => v.length), 1));
 	// Column width includes its header — a header wider than its data would
 	// misalign the column below it.
-	const widths = {
-		cls: cap([...cells.map((c) => c.cls), "class"], 44),
-		asks: cap([...cells.map((c) => c.asks), "asks"], 6),
-		sessions: cap([...cells.map((c) => c.sessions), "sess"], 7),
-		rate: cap([...cells.map((c) => c.rate), "rate"], 6),
-		latency: cap([...cells.map((c) => c.latency), "latency"], 14),
-		cost: cap([...cells.map((c) => c.cost), "cost"], 8),
-		state: cap([...cells.map((c) => c.state), "state"], 8),
-	};
-	const head = [
-		"class".padEnd(widths.cls),
-		"asks".padStart(widths.asks),
-		"sess".padStart(widths.sessions),
-		"rate".padStart(widths.rate),
-		"latency".padEnd(widths.latency),
-		"cost".padStart(widths.cost),
-		"state".padEnd(widths.state),
-	];
+	const cols = narrow
+		? [
+				{ key: "cls", head: "class", align: "left", max: 34 },
+				{ key: "asks", head: "asks", align: "right", max: 6 },
+				{ key: "sessions", head: "sess", align: "right", max: 7 },
+				{ key: "rate", head: "rate", align: "right", max: 6 },
+				{ key: "cost", head: "cost", align: "right", max: 8 },
+			]
+		: [
+				{ key: "cls", head: "class", align: "left", max: 44 },
+				{ key: "asks", head: "asks", align: "right", max: 6 },
+				{ key: "sessions", head: "sess", align: "right", max: 7 },
+				{ key: "rate", head: "rate", align: "right", max: 6 },
+				{ key: "latency", head: "latency", align: "left", max: 14 },
+				{ key: "cost", head: "cost", align: "right", max: 8 },
+				{ key: "state", head: "state", align: "left", max: 8 },
+			];
+	const GAP = 2;
+	// Fixed columns get their natural (header-inclusive) width; the class
+	// column absorbs the remaining budget, floored at 16 so names stay useful.
+	const fixed = cols.filter((c) => c.key !== "cls");
+	// header counts toward the column width, same as the data
+	const fixedWidths = Object.fromEntries(fixed.map((c) => [c.key, cap([...cells.map((r) => r[c.key]), c.head], c.max)]));
+	const clsBudget = narrow
+		? Math.max(16, Math.min(34, (maxWidth ?? 0) - GAP * cols.length - fixed.reduce((sum, c) => sum + fixedWidths[c.key], 0)))
+		: cap([...cells.map((r) => r.cls), "class"], 44);
+	const widths = Object.fromEntries(
+		cols.map((c) => [c.key, c.key === "cls" ? clsBudget : fixedWidths[c.key]])
+	);
+	const render = (c) => (c.align === "right" ? (v) => v.padStart(widths[c.key]) : (v) => v.padEnd(widths[c.key]));
+	// The line-end cell is not padded: trailing whitespace would be trimmed
+	// at draw time anyway, and the pane's rows compare cleanly without it.
+	const head = cols.map((c) => render(c)(c.head));
+	head[head.length - 1] = head[head.length - 1].trimEnd();
 	return {
 		head,
-		rows: cells.map((c) => [
-			c.cls.padEnd(widths.cls),
-			c.asks.padStart(widths.asks),
-			c.sessions.padStart(widths.sessions),
-			c.rate.padStart(widths.rate),
-			c.latency.padEnd(widths.latency),
-			c.cost.padStart(widths.cost),
-			c.state,
-		]),
+		rows: cells.map((r) => {
+			const out = cols.map((c) => render(c)(r[c.key]));
+			out[out.length - 1] = out[out.length - 1].trimEnd();
+			return out;
+		}),
 	};
 }
 
@@ -221,7 +242,9 @@ export function mergeDisableConfig(rawText, field, value) {
 export function pickClassLayout(bodyColumns) {
 	const cols = Number(bodyColumns);
 	if (!Number.isFinite(cols) || cols <= 0) return "compact";
-	return cols >= 96 ? "table" : "compact";
+	if (cols >= 96) return "table";
+	if (cols >= 70) return "narrow-table"; // aligned table, latency column dropped
+	return "compact";
 }
 
 export function formatClassCompact(perClass) {

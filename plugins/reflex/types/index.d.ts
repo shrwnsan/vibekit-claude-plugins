@@ -20,6 +20,7 @@ declare module 'claude-code' {
         trips: string[]
         infos: string[]
         pendingDisable: string | null
+        namesExpanded: boolean
         candidates: { class?: string; reasons?: string[] }[]
         atMs: number
       }

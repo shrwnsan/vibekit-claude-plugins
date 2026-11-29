@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.11 (2026-11-29)
+
+- **Three-tier pane layout** for the ask-classes list: full aligned table at
+  ≥96 columns; **narrow aligned table** at 70–95 (latency column dropped,
+  class cell absorbs the remaining budget — the aligned table survives
+  laptop widths); compact single-string blocks below 70. `pickClassLayout`
+  picks by the pane's measured `bodyColumns`.
+- **`▸ names / ▾ names` toggle** in the Ask-classes header: truncated
+  one-liners by default; expanded shows full class names wrapped to the
+  pane with metrics stacked dim beneath (operator request: long names like
+  `fastpath:secrets:inline credential (Bearer…)` readable without giving
+  every row a control). Chevron glyphs ▸/▾ are interaction markers,
+  distinct from the state glyphs ✓/▲/⚠/○. Toggle state lives in `$.state`
+  (`namesExpanded`, declared in the types contract) and survives polls.
+- Logic tests 40 (tier thresholds); suite total **102/102**.
+
 ## 0.4.10 (2026-11-28)
 
 - Fixed: compact class rows collided with their metrics in the live pane

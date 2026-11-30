@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.13 (2026-11-30)
+
+- **One view for ask classes at every pane width** (operator-approved
+  option-B): glyph + class name, then a comma-tuple of bare values —
+  `(407,31,99%,12ms,$0.0012,DISABLED)` — with the legend in the section
+  header. Replaces the three-tier layout machinery (aligned table /
+  narrow table / compact blocks) whose per-cell padding the renderer
+  trimmed into collisions; there is nothing left to collide.
+- Rate/latency/cost render `—` when unlabeled; DISABLED rides in the
+  tuple (the ○ glyph marks it in the name); the ▸/▾ names toggle keeps
+  revealing full truncated names as dim lines.
+- Removed `formatClassTable` and `pickClassLayout` (their width-tier
+  logic has no caller left); logic tests consolidated to the option-B
+  contract; suite **104/104**.
+
 ## 0.4.12 (2026-11-30)
 
 - Fixed: the pane's aligned table rendered each row as two stacked Text

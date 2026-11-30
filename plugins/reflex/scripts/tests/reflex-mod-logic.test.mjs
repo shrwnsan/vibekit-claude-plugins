@@ -10,13 +10,11 @@ import {
 	parseTuneJson,
 	parseCheckOutput,
 	computeBandLine,
-	formatClassTable,
 	diffTrips,
 	diffCandidates,
 	shouldRecompute,
 	classDisablePlan,
 	mergeDisableConfig,
-	pickClassLayout,
 	formatClassCompact,
 } from "../reflex-mod-logic.mjs";
 
@@ -200,88 +198,28 @@ const tableRows = [
 	{ class: "model:typesafe", asks: 337, distinctSessions: 30, overrideRate: 0.99, approvalLatencyMs: { p50: 5, p95: 7 }, costUsd: 0.0123, disabled: false },
 	{ class: "fastpath:secrets:.env file", asks: 58, distinctSessions: 14, overrideRate: null, approvalLatencyMs: null, costUsd: null, disabled: true },
 ];
-test("formatClassTable: fixed columns, numbers right-aligned, class left-aligned", () => {
-	const { head, rows } = formatClassTable(tableRows);
-	assert.equal(head[0], "class".padEnd(26)); // widest class name is 26 chars
-	assert.equal(head[1], "asks"); // header counts toward column width
-	assert.equal(rows[0][1], " 337");
-	assert.equal(rows[1][1], "  58"); // width includes the "asks" header (4)
-		assert.equal(rows[1][2], "  14");
-	assert.equal(rows[0][3], " 99%");
-	assert.equal(rows[0][5], "$0.0123");
-	assert.equal(rows[1][6], "DISABLED");
-	assert.equal(rows[0][6], "");
-});
-test("formatClassTable: missing values render as em dashes in fixed cells", () => {
-	const { rows } = formatClassTable([{ class: "other", asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
-	assert.equal(rows[0][3].trim(), "—");
-	assert.equal(rows[0][4].trim(), "—");
-	assert.equal(rows[0][5].trim(), "—");
-});
-test("formatClassTable: long class names truncate with ellipsis under the 42 cap", () => {
-	const { rows } = formatClassTable([{ class: "x".repeat(60), asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
-	assert.equal(rows[0][0].length, 40); // truncated to 39 chars + ellipsis, then padded to its own width
-	assert.ok(rows[0][0].endsWith("…"));
-});
 
 // -- narrow-pane layout ----------------------------------------------------------------
 
-test("pickClassLayout: three tiers — table 96+, narrow-table 70-95, compact below", () => {
-	assert.equal(pickClassLayout(120), "table");
-	assert.equal(pickClassLayout(96), "table");
-	assert.equal(pickClassLayout(95), "narrow-table");
-	assert.equal(pickClassLayout(70), "narrow-table");
-	assert.equal(pickClassLayout(69), "compact");
-	assert.equal(pickClassLayout(undefined), "compact");
-	assert.equal(pickClassLayout(0), "compact");
-});
-test("formatClassCompact: one padded line per class, plurals correct", () => {
-	const out = formatClassCompact(tableRows);
-	assert.equal(out.length, 2);
-	assert.equal(out[0].line, "model:typesafe".padEnd(26) + "  337 asks, 30 sessions, 99% overridden, 5/7ms, $0.0123");
-	assert.equal(out[1].line.includes("58 asks, 14 sessions"), true);
-	assert.equal(out[1].line.includes("DISABLED"), true);
-});
-test("formatClassCompact: singular forms for single counts", () => {
-	const out = formatClassCompact([{ class: "x", asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
-	assert.equal(out[0].line.includes("1 ask,"), true);
-	assert.equal(out[0].line.includes("1 session,"), true);
-	assert.equal(out[0].line.includes("1 asks"), false);
-});
-test("formatClassCompact: long class names truncate at 24 and never collide with metrics", () => {
-	const out = formatClassCompact([{ class: "x".repeat(40), asks: 9, distinctSessions: 4, overrideRate: 1, approvalLatencyMs: null, costUsd: null }]);
-	const line = out[0].line;
-	const name = line.slice(0, 26).trimEnd();
-	assert.equal(name.length <= 26, true);
-	assert.ok(name.endsWith("…"));
-	assert.match(line.slice(26), /^  9 asks/);
-});
-test("formatClassCompact: long class names truncate at 24 and never collide with metrics", () => {
-	const out = formatClassCompact([{ class: "x".repeat(40), asks: 9, distinctSessions: 4, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
-	const name = out[0].line.slice(0, 26).trimEnd();
-	assert.ok(name.endsWith("…"));
-	assert.match(out[0].line.slice(26), /^  9 asks/);
-});
 
 // -- narrow aligned table (0.4.11) ---------------------------------------------
+// -- Ask-classes rows (option-B) --------------------------------------------------
 
-test("formatClassTable: narrow mode drops latency/state, keeps cost, cls absorbs the budget", () => {
-	const { head, rows } = formatClassTable(tableRows, 76);
-	assert.equal(head.some((h) => h.includes("latency")), false, "latency column dropped in narrow mode");
-	assert.equal(head.some((h) => h.includes("cost")), true);
-	assert.equal(head.some((h) => h.includes("state")), false, "state folds into the ○ glyph, not a column");
-	const clsW = head[0].length;
-	assert.ok(clsW >= 16 && clsW <= 34, `class column absorbs the budget (got ${clsW})`);
+test("formatClassCompact: option-B tuple lines, glyphs and truncation", () => {
+	const out = formatClassCompact(tableRows);
+	assert.equal(out.length, 2);
+	assert.equal(out[0].name, "model:typesafe");
+	assert.match(out[0].line, /^model:typesafe \(337,30,99%,7ms,\$0\.01,—\)$/);
+	assert.match(out[1].line, /^fastpath:secrets:\.env file \(58,14,—,—,—,DISABLED\)$/); // glyph prefixes come from upstream, not the formatter
 });
-test("formatClassTable: narrow rows fit the requested width", () => {
-	const { head, rows } = formatClassTable(tableRows, 76);
-	const width = head.join("  ").length + 4; // +4 = the two columnGap gaps between 5 cells
-	for (const r of rows) {
-		assert.ok(r.join("  ").length + 4 <= Math.max(width, 78), `row too wide: ${r.join("  ").length}`);
-	}
+test("formatClassCompact: singular counts and unlabeled dashes", () => {
+	const out = formatClassCompact([{ class: "x", asks: 1, distinctSessions: 1, overrideRate: null, approvalLatencyMs: null, costUsd: null }]);
+	assert.equal(out[0].line, "x (1,1,—,—,—,—)"); // unlabeled → dashes, per option-B
 });
-test("formatClassTable: too-tight width still returns usable columns", () => {
-	const { head, rows } = formatClassTable(tableRows, 40);
-	assert.ok(head.length >= 4, "core columns survive even a 40-column budget");
-	assert.ok(rows.every((r) => r[0].length >= 16), "class column floors at 16");
+test("formatClassCompact: long names truncate at 34 with the glyph kept", () => {
+	const out = formatClassCompact([{ class: "▲ fastpath:secrets:inline credential (Authorization/Bearer header)", asks: 62, distinctSessions: 5, overrideRate: 1, approvalLatencyMs: { p95: 53 }, costUsd: null }]);
+	assert.equal(out[0].name.length, 34);
+	assert.ok(out[0].name.startsWith("▲ "));
+	assert.ok(out[0].name.endsWith("…"));
+	assert.equal(out[0].raw.length, 66); // 66 = '▲ ' + the 64-char class
 });

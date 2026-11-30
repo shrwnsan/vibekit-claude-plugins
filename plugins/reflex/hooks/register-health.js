@@ -26,7 +26,7 @@
 // re-fires after every module reload but not after /clear or /resume — the
 // next poll (≤60 s) rewrites the status line.
 import { atom, read, update } from 'claude-code';
-import { computeBandLine, diffTrips, mergeDisableConfig, classDisablePlan, formatClassTable, formatClassCompact, pickClassLayout } from '../scripts/reflex-mod-logic.mjs';
+import { computeBandLine, diffTrips, mergeDisableConfig, classDisablePlan, formatClassCompact } from '../scripts/reflex-mod-logic.mjs';
 
 const PANE = 'reflex-health';
 const POLL_MS = 60_000;
@@ -312,9 +312,9 @@ export function register(on) {
 	});
 
 	// Pane body: charcoal surface (set at open), breathing room (padding +
-	// spacer lines), a fixed-column table from formatClassTable (numbers
-	// right-aligned), dim metadata, and a two-step confirm for the disable
-	// press — one accidental click can no longer silence a pattern class.
+	// spacer lines), option-B ask-classes lines (glyph + name + comma tuple),
+	// dim metadata, and a two-step confirm for the disable press — one
+	// accidental click can no longer silence a pattern class.
 	on('ui.render', { component: 'Pane' }, async ($, e, next) => {
 		if (e.requestId !== PANE) return next(e);
 		try {
@@ -356,58 +356,19 @@ export function register(on) {
 			});
 			if (perClass.length > 0) {
 				rows.push(Text({ weight: 'semibold', children: ['Ask classes'] }));
-				const layout = pickClassLayout(e.props.bodyColumns);
 				const namesExpanded = snap.namesExpanded === true;
-				rows.push(Box({
-					flexDirection: 'row',
-					columnGap: 2,
-					children: [
-						Text({ weight: 'semibold', children: ['Ask classes'] }),
-						// Chevron toggle (interaction glyph, distinct from the
-						// state glyphs): truncated one-liners by default, full
-						// wrapped names on demand.
-						Button({
-							key: 'toggle-names',
-							label: (namesExpanded ? '▾' : '▸') + ' names',
-							plain: true,
-							dimColor: true,
-							onPress: () => update($, health, (s) => ({ ...s, namesExpanded: !(s.namesExpanded === true) })),
-						}),
-					],
-				}));
-				if (namesExpanded) {
-					// Expanded: full class names (glyph included), wrapped to
-					// the pane, metrics stacked dim beneath each.
-					for (const r of perClass) {
-						rows.push(Text({ weight: 'semibold', wrap: 'wrap', children: [r.class] }));
-						rows.push(Text({ dimColor: true, wrap: 'wrap', children: [formatClassCompact([r])[0].line.trim()] }));
-					}
-				} else if (layout === 'compact') {
-					// Very narrow pane (<70 columns): the aligned table can't
-					// fit — one dim single-string line per class instead.
-					const compact = formatClassCompact(perClass);
-					for (const c of compact) {
-						rows.push(Text({ dimColor: true, children: [c.line] }));
-					}
-				} else {
-					// table (≥96 cols) / narrow-table (70-95): one row per
-					// class, each row a horizontal Box. The narrow variant
-					// drops the latency column and gives the class cell the
-					// remaining budget, so the aligned table survives laptop
-					// widths (13" inline panes) instead of collapsing.
-					const budget = layout === 'narrow-table'
-						? Math.max(0, Number(e.props.bodyColumns) - 6)
-						: undefined;
-					const table = formatClassTable(perClass, budget);
-					rows.push(Text({ dimColor: true, children: [table.head] }));
-					for (const [i, line] of table.rows.entries()) {
-						// Single Text per row: alignment padding lives inside the
-						// string (per-cell padEnd in separate Text elements is
-						// trimmed at draw time — the 0.4.9 collision bug).
-						rows.push(Text({ children: [line] }));
-						if (namesExpanded && table.nameTruncated[i]) {
-							rows.push(Text({ dimColor: true, wrap: 'wrap', children: ['    ' + perClass[i].class] }));
-						}
+				// ONE view at every pane width (operator-approved option-B):
+				// glyph + name, then a comma-tuple of bare values — legend in
+				// the header. No column alignment machinery, no width tiers,
+				// nothing to collide. The names toggle reveals the full,
+				// untruncated class name as a dim line under truncated rows.
+				rows.push(Text({ weight: 'semibold', children: ['Ask classes (asks, sess, rate, latency, cost, state)'] }));
+				rows.push(Text({ dimColor: true, children: ['Proposals only — disabling takes two presses and lands in the config file.'] }));
+				const compact = formatClassCompact(perClass);
+				for (const c of compact) {
+					rows.push(Text({ children: [c.line] }));
+					if (namesExpanded && c.name.endsWith('…')) {
+						rows.push(Text({ dimColor: true, wrap: 'wrap', children: ['    full name: ' + c.raw] }));
 					}
 				}
 				rows.push(gap());

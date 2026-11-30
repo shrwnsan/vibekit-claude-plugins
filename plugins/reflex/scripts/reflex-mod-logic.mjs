@@ -144,6 +144,7 @@ export function formatClassTable(perClass, maxWidth) {
 	// at draw time anyway, and the pane's rows compare cleanly without it.
 	const head = cols.map((c) => render(c)(c.head));
 	head[head.length - 1] = head[head.length - 1].trimEnd();
+	const nameTruncated = cells.map((r) => r.cls.length > widths.cls);
 	return {
 		head,
 		rows: cells.map((r) => {
@@ -151,6 +152,7 @@ export function formatClassTable(perClass, maxWidth) {
 			out[out.length - 1] = out[out.length - 1].trimEnd();
 			return out;
 		}),
+		nameTruncated,
 	};
 }
 

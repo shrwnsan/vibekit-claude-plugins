@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.12 (2026-11-30)
+
+- Fixed: the pane's aligned table rendered each row as two stacked Text
+  elements (class, then numbers) — the renderer trims each element's edge
+  whitespace, so rows collided with their headers and each other in the
+  live pane. `formatClassTable` now returns single-string head/rows (all
+  alignment padding inside the string), class names truncate to the column
+  width with an ellipsis (padEnd alone pads but never truncates), and the
+  line-end cell carries no padding.
+- `namesExpanded` (the ▸/▾ names toggle) now reveals the full, untruncated
+  class name as a dim line under truncated rows — the aligned row itself
+  no longer changes shape when expanded (operator feedback: "just show
+  the class name, don't change the display").
+- Static guards: GLYPH map defined + keys verified; pane summary passes
+  real trips. Logic tests 40 (adaptive table); suite **107/107**.
+
 ## 0.4.11 (2026-11-29)
 
 - **Three-tier pane layout** for the ask-classes list: full aligned table at

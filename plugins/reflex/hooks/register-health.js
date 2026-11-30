@@ -399,15 +399,15 @@ export function register(on) {
 						? Math.max(0, Number(e.props.bodyColumns) - 6)
 						: undefined;
 					const table = formatClassTable(perClass, budget);
-					rows.push(Text({ dimColor: true, children: [table.head.join('  ')] }));
-					for (const cells of table.rows) {
-						rows.push(Box({
-							flexDirection: 'row',
-							children: [
-								Text({ children: [cells[0]] }),
-								Text({ dimColor: true, children: [cells.slice(1).join('  ').trimEnd()] }),
-							],
-						}));
+					rows.push(Text({ dimColor: true, children: [table.head] }));
+					for (const [i, line] of table.rows.entries()) {
+						// Single Text per row: alignment padding lives inside the
+						// string (per-cell padEnd in separate Text elements is
+						// trimmed at draw time — the 0.4.9 collision bug).
+						rows.push(Text({ children: [line] }));
+						if (namesExpanded && table.nameTruncated[i]) {
+							rows.push(Text({ dimColor: true, wrap: 'wrap', children: ['    ' + perClass[i].class] }));
+						}
 					}
 				}
 				rows.push(gap());

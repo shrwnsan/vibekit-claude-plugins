@@ -7,7 +7,9 @@
   (overwritten each rotation), and a `kind:"rotation"` marker line opens
   the fresh log. tune/status read the log whole on every widget recompute
   and the mods runtime caps `$.fs.read` at 4 MiB; growth is now bounded.
-  `reflex-status` report mode names the kept generation when present.
+  `reflex-status` report mode names the kept generation when present, and
+  `--check`'s deny-override trip scans the kept generation too — a crossed
+  hard boundary outlives one rotation instead of going quiet at it.
   Rotation resets the live stats corpus (history stays in the .1); tune
   `--record` and the repo-side correlator stay append-only.
 - **`/reflex:health` alias** of the health pane: `commands/health.md`

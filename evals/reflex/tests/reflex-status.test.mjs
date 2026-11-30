@@ -53,10 +53,11 @@ const outcomeLine = (over = {}) => ({
 	...over,
 });
 
-function runStatus(logText, { env = {}, failstate, pinHome = false } = {}) {
+function runStatus(logText, { env = {}, failstate, pinHome = false, priorText = null } = {}) {
 	const tmp = mkdtempSync(join(tmpdir(), "reflex-status-"));
 	const logPath = join(tmp, "verdicts.jsonl");
 	if (logText !== null) writeFileSync(logPath, logText, { mode: 0o600 });
+	if (priorText !== null) writeFileSync(logPath + ".1", priorText, { mode: 0o600 }); // a kept rotation generation
 	const statePath = join(tmp, "failstate.json");
 	if (failstate) writeFileSync(statePath, JSON.stringify(failstate));
 	return new Promise((resolve) => {
@@ -236,4 +237,31 @@ test("provider-error line surfaces provider and time, not error text", async () 
 	assert.match(r.out, /liquid/i);
 	assert.match(r.out, /provider error|provider-error/i);
 	assert.doesNotMatch(r.out, /timeout-after-3000ms/);
+});
+
+// -- trip memory spans the kept generation (rotation) ------------------------------
+
+test("--check: deny-overridden outcome in the kept .1 generation still trips", async () => {
+	const live = JSON.stringify(verdict({})) + "\n"; // clean live log, no outcomes
+	const prior = JSON.stringify(outcomeLine({ verdict: "deny", outcome: "overridden" })) + "\n";
+	const r = await runStatus(live, { priorText: prior, env: { __args: ["--check"] } });
+	assert.equal(r.code, 1, "--check must exit 1 on a rotated-generation override");
+	assert.match(r.out, /deny overridden/);
+});
+
+test("--check: healthy live and healthy .1 stay silent (exit 0)", async () => {
+	const live = JSON.stringify(verdict({})) + "\n";
+	const prior = JSON.stringify(outcomeLine({ verdict: "ask", outcome: "agreed" })) + "\n";
+	const r = await runStatus(live, { priorText: prior, env: { __args: ["--check"] } });
+	assert.equal(r.code, 0);
+	assert.equal(r.out.trim(), "");
+});
+
+test("report mode names the kept generation with size, not its contents", async () => {
+	const live = JSON.stringify(verdict({})) + "\n";
+	const prior = JSON.stringify(verdict({})) + "\n";
+	const r = await runStatus(live, { priorText: prior });
+	assert.match(r.out, /prior generation: .*verdicts\.jsonl\.1/);
+	assert.match(r.out, /rotated history/);
+	assert.doesNotMatch(r.out, new RegExp(SECRET_CMD.slice(0, 24).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });

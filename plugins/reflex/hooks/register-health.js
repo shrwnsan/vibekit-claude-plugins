@@ -1,4 +1,5 @@
-// reflex health-widget mod — status line, rising-edge toasts, /reflex-health pane.
+// reflex health-widget mod — status line, rising-edge toasts, /reflex-health
+// pane (alias /reflex:health via commands/health.md).
 //
 // The widget READS the verdict log's stats and DRAWS. It never changes gate
 // behavior except the explicit "disable" press, which requires a second
@@ -237,8 +238,32 @@ async function markCandidatesSeen($, labels) {
 const GLYPH = { ok: '✓', candidate: '▲', trip: '⚠', disabled: '○' };
 //   ✓ healthy   ▲ tune candidate (actionable proposal)
 //   ⚠ trip      ○ disabled / inert
-//   ✓ healthy   ▲ tune candidate (actionable proposal)
-//   ⚠ trip      ○ disabled / inert
+
+// Pane opener, shared by both names: the registered /reflex-health and the
+// markdown alias /reflex:health (commands/health.md — its body is the
+// no-pane fallback and only runs when no hook answers the run). Top-level
+// function declaration: the validator's static scan refuses $ on anything
+// nested.
+async function openHealthPane($) {
+	if (!displayOn) return { text: 'reflex health: display is off (REFLEX_HEALTH=off or config health:false) — the gate is unaffected' };
+	try {
+		const opened = await $.ui.open({
+			id: PANE,
+			title: 'reflex health',
+			focus: true,
+			closeOnEscape: true,
+			rows: 24,
+			// Dark charcoal, not black — the pane's own default background is
+			// theme-accent (light blue in dark terminals); the operator asked
+			// for a deliberate dark surface instead. The tree draws on it.
+			backgroundColor: '#26282c',
+		});
+		return opened.isPlaced ? {} : { text: 'reflex health: ' + (opened.reason ?? 'pane not placed on this surface') };
+	} catch (err) {
+		logOnce($, 'ui.open: ' + (err?.message ?? String(err)));
+		return { text: 'reflex health: could not open the pane here' };
+	}
+}
 
 // --- registration ------------------------------------------------------------------
 
@@ -290,26 +315,12 @@ export function register(on) {
 		}
 	});
 
-	on('command.run', { command: 'reflex-health' }, async ($) => {
-		if (!displayOn) return { text: 'reflex health: display is off (REFLEX_HEALTH=off or config health:false) — the gate is unaffected' };
-		try {
-			const opened = await $.ui.open({
-				id: PANE,
-				title: 'reflex health',
-				focus: true,
-				closeOnEscape: true,
-				rows: 24,
-				// Dark charcoal, not black — the pane's own default background is
-				// theme-accent (light blue in dark terminals); the operator asked
-				// for a deliberate dark surface instead. The tree draws on it.
-				backgroundColor: '#26282c',
-			});
-			return opened.isPlaced ? {} : { text: 'reflex health: ' + (opened.reason ?? 'pane not placed on this surface') };
-		} catch (err) {
-			logOnce($, 'ui.open: ' + (err?.message ?? String(err)));
-			return { text: 'reflex health: could not open the pane here' };
-		}
-	});
+	on('command.run', { command: 'reflex-health' }, ($) => openHealthPane($));
+	// The markdown alias fires with the namespaced name (how the typeahead
+	// lists plugin commands). If a build ever presents the bare name, the
+	// fallback body in health.md serves instead — never a matcher-less hook:
+	// that would see every built-in command's run.
+	on('command.run', { command: 'reflex:health' }, ($) => openHealthPane($));
 
 	// Pane body: charcoal surface (set at open), breathing room (padding +
 	// spacer lines), option-B ask-classes lines (glyph + name + comma tuple),

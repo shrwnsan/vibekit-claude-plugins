@@ -325,12 +325,12 @@ the headline) or a NEW tune candidate gets one toast and is never
 re-announced on later polls. Seen-state persists in the plugin store and is
 shared across sessions: what another session already announced is not news.
 
-**The `/reflex-health` pane.** Per-class stats table — asks, distinct
-sessions, override rate, p50/p95 approval latency, token cost, and a
-DISABLED marker (already disabled in the config, or a class a disable entry
-can't express). Wide panes get the aligned fixed-column table; narrow panes
-(laptops, inline above the prompt) switch to a compact block per class —
-semibold name, one dim metrics line. Then tune candidates with their reasons and two buttons:
+**The `/reflex-health` pane** (alias `/reflex:health`). Per-class stats —
+asks, distinct sessions, override rate, p50/p95 approval latency, token
+cost, and a DISABLED marker (already disabled in the config, or a class a
+disable entry can't express) — one comma-tuple view at every pane width
+(glyph + name, legend in the header; the names toggle reveals truncated
+class names). Then tune candidates with their reasons and two buttons:
 
 - **disable** writes `~/.claude/reflex-config.json` after the press —
   `disabledClasses` for pattern classes, `disabledProviders` for

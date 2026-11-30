@@ -80,82 +80,6 @@ export function computeBandLine({ stats, trips = [] }) {
 // computed from the data (capped), numbers right-aligned, class left-aligned
 // and truncated — the terminal sets the typeface, the logic sets the grid.
 
-export function formatClassTable(perClass, maxWidth) {
-	// maxWidth (pane body columns, minus padding) selects the column set:
-	//   full  (default, ~111 cols incl. gaps): latency + cost + state
-	//   narrow (maxWidth given): latency dropped, state folded into the ○
-	//   glyph in the class cell, class column absorbs whatever is left —
-	//   the aligned table survives laptop widths instead of collapsing to
-	//   stacked blocks. Returns null when even the narrow set can't fit.
-	const rowsIn = Array.isArray(perClass) ? perClass : [];
-	const narrow = Number.isFinite(maxWidth) && maxWidth > 0;
-	const cls = (r) => {
-		const c = String(r?.class ?? "?");
-		return c.length > 40 ? c.slice(0, 39) + "…" : c;
-	};
-	const rate = (r) => (typeof r?.overrideRate === "number" ? Math.round(r.overrideRate * 100) + "%" : "—");
-	const lat = (r) => (r?.approvalLatencyMs ? `${r.approvalLatencyMs.p50}/${r.approvalLatencyMs.p95}ms` : "—");
-	const cost = (r) => (typeof r?.costUsd === "number" ? "$" + r.costUsd : "—");
-	const cells = rowsIn.map((r) => {
-		const base = {
-			cls: cls(r),
-			asks: String(r?.asks ?? "—"),
-			sessions: String(r?.distinctSessions ?? "—"),
-			rate: rate(r),
-			cost: cost(r),
-			state: r?.disabled ? "DISABLED" : "",
-		};
-		return narrow ? base : { ...base, latency: lat(r) };
-	});
-	const cap = (vals, max) => Math.min(max, Math.max(...vals.map((v) => v.length), 1));
-	// Column width includes its header — a header wider than its data would
-	// misalign the column below it.
-	const cols = narrow
-		? [
-				{ key: "cls", head: "class", align: "left", max: 34 },
-				{ key: "asks", head: "asks", align: "right", max: 6 },
-				{ key: "sessions", head: "sess", align: "right", max: 7 },
-				{ key: "rate", head: "rate", align: "right", max: 6 },
-				{ key: "cost", head: "cost", align: "right", max: 8 },
-			]
-		: [
-				{ key: "cls", head: "class", align: "left", max: 44 },
-				{ key: "asks", head: "asks", align: "right", max: 6 },
-				{ key: "sessions", head: "sess", align: "right", max: 7 },
-				{ key: "rate", head: "rate", align: "right", max: 6 },
-				{ key: "latency", head: "latency", align: "left", max: 14 },
-				{ key: "cost", head: "cost", align: "right", max: 8 },
-				{ key: "state", head: "state", align: "left", max: 8 },
-			];
-	const GAP = 2;
-	// Fixed columns get their natural (header-inclusive) width; the class
-	// column absorbs the remaining budget, floored at 16 so names stay useful.
-	const fixed = cols.filter((c) => c.key !== "cls");
-	// header counts toward the column width, same as the data
-	const fixedWidths = Object.fromEntries(fixed.map((c) => [c.key, cap([...cells.map((r) => r[c.key]), c.head], c.max)]));
-	const clsBudget = narrow
-		? Math.max(16, Math.min(34, (maxWidth ?? 0) - GAP * cols.length - fixed.reduce((sum, c) => sum + fixedWidths[c.key], 0)))
-		: cap([...cells.map((r) => r.cls), "class"], 44);
-	const widths = Object.fromEntries(
-		cols.map((c) => [c.key, c.key === "cls" ? clsBudget : fixedWidths[c.key]])
-	);
-	const render = (c) => (c.align === "right" ? (v) => v.padStart(widths[c.key]) : (v) => v.padEnd(widths[c.key]));
-	// The line-end cell is not padded: trailing whitespace would be trimmed
-	// at draw time anyway, and the pane's rows compare cleanly without it.
-	const head = cols.map((c) => render(c)(c.head));
-	head[head.length - 1] = head[head.length - 1].trimEnd();
-	const nameTruncated = cells.map((r) => r.cls.length > widths.cls);
-	return {
-		head,
-		rows: cells.map((r) => {
-			const out = cols.map((c) => render(c)(r[c.key]));
-			out[out.length - 1] = out[out.length - 1].trimEnd();
-			return out;
-		}),
-		nameTruncated,
-	};
-}
-
 // -- Rising-edge diffs -------------------------------------------------------------
 
 export function diffTrips(prevTrips = [], nextTrips = []) {
@@ -234,46 +158,33 @@ export function mergeDisableConfig(rawText, field, value) {
 	return { text: JSON.stringify(config, null, 2) + "\n", added: true };
 }
 
-// -- Narrow-pane layout -----------------------------------------------------------
-// The aligned table needs ~100 columns; on a laptop pane (inline above the
-// prompt, often ~60-90) it overflows into a wrapped wall. pickClassLayout
-// chooses the form from the pane's measured width; formatClassCompact renders
-// the narrow form: one semibold line per class, one dim metrics line under it
-// (comma-separated, no middot chains), state folded into the metrics.
-
-export function pickClassLayout(bodyColumns) {
-	const cols = Number(bodyColumns);
-	if (!Number.isFinite(cols) || cols <= 0) return "compact";
-	if (cols >= 96) return "table";
-	if (cols >= 70) return "narrow-table"; // aligned table, latency column dropped
-	return "compact";
-}
+// -- Ask-classes rows (operator-approved option-B) ---------------------------------
+// ONE comma-tuple line per class, glyph + name first, values bare, legend in
+// the section header. No column alignment machinery at all — nothing to
+// collide, no width tiers, one view at every pane width.
 
 export function formatClassCompact(perClass) {
-	// ONE string per class: the pane renders each line as a single Text, so
-	// the column padding lives INSIDE the string (edge-whitespace of a Text
-	// element is trimmed at draw time — per-cell padEnd spaces would collapse
-	// and the metrics would collide with the name, as seen live in 0.4.9).
+	// ONE comma-tuple line per class (operator-approved option-B):
+	//   ▲ name (asks,sess,rate,latency,cost,state)
+	// No column alignment machinery at all — nothing to collide. The legend
+	// lives in the section header; state is — or DISABLED; rate/latency/cost
+	// are — when unlabeled. The name (glyph included) truncates at 34.
 	const rowsIn = Array.isArray(perClass) ? perClass : [];
-	const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-	const cls = (r) => {
-		const c = String(r?.class ?? "?");
-		return c.length > 24 ? c.slice(0, 23) + "…" : c;
-	};
-	const rate = (r) => (typeof r?.overrideRate === "number" ? Math.round(r.overrideRate * 100) + "% overridden" : "rate unlabeled");
-	const lat = (r) => (r?.approvalLatencyMs ? `${r.approvalLatencyMs.p50}/${r.approvalLatencyMs.p95}ms` : "latency unlabeled");
-	const cost = (r) => (typeof r?.costUsd === "number" ? "$" + r.costUsd : "no token cost");
-	return rowsIn.map((r) => ({
-		line:
-			cls(r).padEnd(26) +
-			"  " +
-			[
-				plural(Number(r?.asks) || 0, "ask"),
-				plural(Number(r?.distinctSessions) || 0, "session"),
-				rate(r),
-				lat(r),
-				cost(r),
-				...(r?.disabled ? ["DISABLED"] : []),
-			].join(", "),
-	}));
+	const rate = (r) => (typeof r?.overrideRate === "number" ? Math.round(r.overrideRate * 100) + "%" : "—");
+	const p95 = (r) => (r?.approvalLatencyMs ? `${r.approvalLatencyMs.p95}ms` : "—");
+	const cost = (r) => (typeof r?.costUsd === "number" ? "$" + r.costUsd.toFixed(2) : "—");
+	return rowsIn.map((r) => {
+		const name = String(r?.class ?? "?");
+		const shown = name.length > 34 ? name.slice(0, 33) + "…" : name;
+		const state = r?.disabled ? "DISABLED" : "—";
+		const tuple = [
+			`${Number(r?.asks) || 0}`,
+			`${Number(r?.distinctSessions) || 0}`,
+			rate(r),
+			p95(r),
+			cost(r),
+			state,
+		].join(",");
+		return { name: shown, raw: name, line: `${shown} (${tuple})` };
+	});
 }

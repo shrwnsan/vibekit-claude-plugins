@@ -15,6 +15,7 @@ import {
 	shouldRecompute,
 	shouldNudge,
 	pickPreArm,
+	isGateActive,
 	classDisablePlan,
 	mergeDisableConfig,
 	formatClassCompact,
@@ -294,4 +295,25 @@ test("pickPreArm: already-disabled classes are told apart from unexpressable one
 	assert.deepEqual(pickPreArm("fastpath:secrets:.env file", [{ class: "fastpath:secrets:.env file" }], user), { reason: "already-disabled" });
 	assert.deepEqual(pickPreArm("other", [{ class: "other" }], user), { reason: "not-disableable" });
 	assert.deepEqual(pickPreArm("fastpath:allow:read-only", [{ class: "fastpath:allow:read-only" }], user), { reason: "not-disableable" });
+});
+
+// -- isGateActive (mode-aware display gate) -----------------------------------------
+
+test("isGateActive: auto is active, every other mode is not", () => {
+	assert.equal(isGateActive("auto"), true);
+	assert.equal(isGateActive("default"), false);
+	assert.equal(isGateActive("plan"), false);
+	assert.equal(isGateActive("acceptEdits"), false);
+	assert.equal(isGateActive("dontAsk"), false);
+	assert.equal(isGateActive("bypassPermissions"), false);
+	assert.equal(isGateActive(undefined), false);
+	assert.equal(isGateActive(null), false);
+});
+test("isGateActive: allModes extends to everything except bypass, mirroring the gate", () => {
+	assert.equal(isGateActive("plan", true), true);
+	assert.equal(isGateActive("default", true), true);
+	assert.equal(isGateActive("bypassPermissions", true), false);
+	// parity with the gate's `gated` line: an absent mode under allModes falls
+	// through as it does there — undefined !== "bypassPermissions"
+	assert.equal(isGateActive(undefined, true), true);
 });

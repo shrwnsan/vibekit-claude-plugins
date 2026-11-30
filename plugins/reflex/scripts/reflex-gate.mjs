@@ -490,10 +490,51 @@ function decide(cfg, decision, reason, extra = {}) {
 
 // -- Main ------------------------------------------------------------------------
 
+// -- Observe mode (--observe-mode): the permission-mode stamp ---------------------
+// The health widget must know the permission mode so its ambient surfaces can
+// stay quiet when the gate isn't acting (default/plan/acceptEdits/dontAsk, and
+// bypassPermissions always). No mod event carries the mode, so hooks.json adds
+// a UserPromptSubmit hook that re-runs this script with --observe-mode: read
+// permission_mode off the hook stdin (BaseHookInput), stamp it into
+// failstate.json on change, exit 0. Stdout must stay EMPTY — UserPromptSubmit
+// stdout on exit 0 is fed to the model as context. An older gate without this
+// flag ignores argv, falls through the normal path, finds no command in the
+// UserPromptSubmit input, and exits silently — backward-safe under version
+// drift. Written only on change, so the stamp costs nothing in steady state.
+// The normal path stamps too (in main, on every gated-or-not Bash call): while
+// the operator is working the stamp corrects within one tool call, not one
+// prompt.
+
+// One stamp write. A concurrent chain-failure save can lose this write or
+// vice versa (both are read-modify-write on a tiny 0600 file) — worst case is
+// a stale mode stamp or a failure count off by one until the next event;
+// mode transitions are human-rare.
+function stampMode(cfg, mode) {
+	try {
+		if (typeof mode !== "string" || !mode) return;
+		const state = loadFailState(cfg);
+		if (state.mode === mode) return; // unchanged: no write, no mtime churn
+		state.mode = mode;
+		state.modeAtMs = Date.now();
+		saveFailState(cfg, state);
+	} catch { /* stamping is display accounting — never worth breaking gating */ }
+}
+
+function observeModeStamp(cfg) {
+	return async () => {
+		let raw = "";
+		for await (const chunk of process.stdin) raw += chunk;
+		let input;
+		try { input = JSON.parse(raw); } catch { return; }
+		stampMode(cfg, input?.permission_mode ?? input?.permissionMode);
+	};
+}
+
 async function main() {
 	const t0 = Date.now();
 	const env = process.env;
 	const cfg = resolveConfig(env);
+	if (process.argv.includes("--observe-mode")) return observeModeStamp(cfg)();
 	if (cfg.disabled || cfg.providers.length === 0) return; // silent: classifier hand-off
 
 	let raw = "";
@@ -513,6 +554,7 @@ async function main() {
 	const mode = input?.permission_mode ?? input?.permissionMode;
 	const gated = mode === "auto"
 		|| (cfg.allModes && mode !== "bypassPermissions");
+	stampMode(cfg, mode); // the widget's display gate reads this (see observe mode above)
 	if (!gated) return; // silent: untouched default flow
 
 	const logCommon = {

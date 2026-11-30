@@ -33,7 +33,7 @@ const PANE = 'reflex-health';
 const POLL_MS = 60_000;
 const RECOMPUTE_MIN_MS = 10 * 60 * 1000; // quiet-box re-check floor for trips
 
-const INITIAL = { ready: false, stats: null, trips: [], infos: [], candidates: [], pendingDisable: null, namesExpanded: false, atMs: 0 };
+const INITIAL = { ready: false, stats: null, trips: [], infos: [], candidates: [], pendingDisable: null, namesExpanded: false, atMs: 0, gateOn: true, mode: null };
 // One reactive snapshot, written ONLY by poll() and press handlers — the pane
 // hook reads it, which subscribes it: a write redraws. The atom ref must be
 // inline string literals (the validator's static scan reads them); they must
@@ -103,6 +103,7 @@ async function paths($) {
 	return {
 		log: logOver || home + '/.local/share/reflex/verdicts.jsonl',
 		cfg: cfgOver || home + '/.claude/reflex-config.json',
+		state: (await $.env.get('REFLEX_STATE_FILE')) || home + '/.local/share/reflex/failstate.json',
 	};
 }
 
@@ -127,6 +128,27 @@ async function poll($) {
 	polling = true;
 	try {
 		const p = await paths($);
+		// Mode stamp (the gate's --observe-mode UserPromptSubmit hook writes it
+		// on every prompt, on change): the ambient surfaces follow the gate's
+		// own invariant — no gating in this mode, no health display. Read on
+		// EVERY tick: the stamp can change while the log stands still.
+		let mode = null;
+		try {
+			const st = JSON.parse(await $.fs.read(p.state));
+			mode = typeof st?.mode === 'string' && st.mode ? st.mode : null;
+		} catch { /* absent/unreadable: pre-stamp install — fail toward visible */ }
+		const gateOn = isGateActive(mode, (await $.env.get('REFLEX_ALL_MODES')) === '1');
+		if (!gateOn) {
+			// Inactive: clear the warn line, park the atom (the hint hook reads
+			// gateOn off the snapshot and stays silent), and reset the
+			// recompute gate so flipping back to a gating mode recomputes at
+			// once instead of waiting out the quiet-box floor.
+			await update($, health, (s) => ({ ...s, ready: false, gateOn: false, mode, pendingDisable: s.pendingDisable ?? null }));
+			try { $.ui.status(undefined); } catch { /* best-effort */ }
+			lastStamp = null;
+			lastComputeMs = 0;
+			return;
+		}
 		// Stat only — never $.fs.read the JSONL (4 MiB cap; the log outgrows it).
 		let stamp = null;
 		try {
@@ -140,7 +162,7 @@ async function poll($) {
 		lastComputeMs = nowMs;
 
 		if (stamp === null) {
-			await update($, health, () => ({ ...INITIAL }));
+			await update($, health, () => ({ ...INITIAL, gateOn: true, mode }));
 			$.ui.status('no verdicts yet');
 			return;
 		}
@@ -204,7 +226,7 @@ async function poll($) {
 		// confirm is the operator's action — a background recompute must not
 		// cancel it. Stale armed confirms are cleared on the next pane open
 		// (openHealthPane), not on a timer.
-		await update($, health, (s) => ({ ...s, ready: true, stats, trips, infos, candidates, pendingDisable: s.pendingDisable ?? null, atMs: nowMs }));
+		await update($, health, (s) => ({ ...s, ready: true, stats, trips, infos, candidates, pendingDisable: s.pendingDisable ?? null, atMs: nowMs, gateOn: true, mode }));
 		// Surface routing: the warning-styled status line (⚠ + yellow, engine
 		// fixed) carries ONLY warn-states — trips, LOG=off, no log. Healthy
 		// clears it and lives in the dim PromptHint suffix instead (see the
@@ -223,7 +245,7 @@ async function poll($) {
 
 // Module-level gate for the poll's recompute decision (pure, from logic's
 // rule): size/mtime change, first run, or aged past the quiet-box floor.
-import { parseTuneJson, parseCheckOutput, shouldNudge, pickPreArm } from '../scripts/reflex-mod-logic.mjs';
+import { parseTuneJson, parseCheckOutput, shouldNudge, pickPreArm, isGateActive } from '../scripts/reflex-mod-logic.mjs';
 function shouldRecomputeNow(prevStamp, stamp, ageMs) {
 	return Boolean(stamp == null || prevStamp == null || stamp.size !== prevStamp.size || stamp.mtimeMs !== prevStamp.mtimeMs) ||
 		(Number.isFinite(ageMs) && ageMs >= RECOMPUTE_MIN_MS);
@@ -390,7 +412,7 @@ export function register(on) {
 		try {
 			if (!displayOn) return next(e);
 			const snap = await read($, health);
-			if (!snap.ready || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
+			if (!snap.ready || snap.gateOn === false || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;
 			const suffix = GLYPH.ok + ' reflex ok' + (candidates > 0 ? `, ${candidates} tune candidates` : '');
 			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
@@ -434,7 +456,12 @@ export function register(on) {
 			const ruleWidth = Math.max(20, Math.min(60, Number(e.props.bodyColumns) || 60));
 			rows.push(Text({ dimColor: true, children: ['─'.repeat(ruleWidth)] }));
 			if (!snap.ready) {
-				rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
+				if (snap.gateOn === false) {
+					rows.push(Text({ dimColor: true, children: ['Gate inactive in ' + (snap.mode || 'this mode') + ' mode — reflex is not gating, so stats are frozen and the ambient display is suppressed.'] }));
+					rows.push(Text({ dimColor: true, children: ['This pane still shows the last known state; the log resumes when the gate acts again.'] }));
+				} else {
+					rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
+				}
 				return Box({ flexDirection: 'column', padding: 1, children: rows });
 			}
 			// Summary line: ✓ healthy form with zero trips, ⚠ trip form with

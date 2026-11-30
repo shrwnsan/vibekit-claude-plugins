@@ -109,7 +109,7 @@ tail -f ~/.local/share/reflex/verdicts.jsonl
 | `REFLEX_LOG` | `~/.local/share/reflex/verdicts.jsonl` | Verdict log (one JSON per line); `off` disables logging (the gate still decides). Rotates at 3 MiB: the live file restarts and one prior generation is kept as `verdicts.jsonl.1` (overwritten each rotation); `--check`'s deny-override trip scans both files, so the trip outlives one rotation |
 | `REFLEX_COST_PER_MTOK` | `0.042` | $/M input tokens for `/reflex:tune` cost stats (output free) |
 | `REFLEX_NUDGE_HOURS` | off | Session override of the config `nudgeHours` checkpoint cadence (hours > 0; present-but-invalid → off; see Config file below) |
-| `REFLEX_ALL_MODES` | – | `1` = also gate non-auto modes (ask/deny only; reflex never allows outside auto; `bypassPermissions` always excluded) |
+| `REFLEX_ALL_MODES` | – | `1` = also gate non-auto modes (ask/deny only; reflex never allows outside auto; `bypassPermissions` always excluded). The health widget's display follows the same scope |
 | `REFLEX_DISABLED` | – | `1` = kill switch (silent exit) |
 
 ## Config file
@@ -345,6 +345,19 @@ exception to rising-edges-only: every N hours, one toast names the pending
 candidate count while candidates stay un-actioned. Same-set nudges never
 repeat, and an open of the pane (any session) answers the nudge —
 `REFLEX_NUDGE_HOURS` overrides per session.
+
+**The display is mode-aware.** The gate acts only in auto mode (or, with
+`REFLEX_ALL_MODES=1`, ask/deny everywhere except bypassPermissions), and
+the widget's ambient surfaces follow the same invariant: when the current
+mode isn't a gating one — default, plan, acceptEdits, dontAsk, or bypass —
+the "✓ reflex ok" hint, the warning status line, toasts, and nudges all go
+quiet, and the pane shows a frozen-state banner instead of live stats. The
+mode reaches the widget via failstate.json, stamped by a `UserPromptSubmit`
+hook (`--observe-mode`, on change only) and by the gate's normal path on
+every Bash call — a mode flip corrects within one prompt, or one tool call
+while you're working. The pane stays openable for explicit inspection in a
+non-gating mode; a session with no stamp yet (fresh install, or a running
+gate older than the widget) fails toward visible.
 
 **The `/reflex-health` pane** (alias `/reflex:health`). Per-class stats —
 asks, distinct sessions, override rate, p50/p95 approval latency, token

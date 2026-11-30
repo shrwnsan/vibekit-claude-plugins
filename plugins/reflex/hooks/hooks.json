@@ -1,5 +1,5 @@
 {
-  "description": "Pre-classifier risk gate, AUTO MODE ONLY (other modes exit silent): fast-path secrets asks, read-only allows and deterministic denies locally; ambiguous shell commands go to a decision-model provider chain. Fails silent (classifier hand-off) on any gate error. The modules entry is the health-widget mod (band, toasts, /reflex-health pane) — observability only, it never gates.",
+  "description": "Pre-classifier risk gate, AUTO MODE ONLY (other modes exit silent): fast-path secrets asks, read-only allows and deterministic denies locally; ambiguous shell commands go to a decision-model provider chain. Fails silent (classifier hand-off) on any gate error. The UserPromptSubmit entry stamps the permission mode (--observe-mode) so the health widget goes quiet when the gate isn't acting. The modules entry is the health-widget mod (status line, toasts, /reflex-health pane) — observability only, it never gates.",
   "modules": ["./register-health.js"],
   "hooks": {
     "PreToolUse": [
@@ -10,6 +10,17 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/reflex-gate.mjs\"",
             "timeout": 12
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/reflex-gate.mjs\" --observe-mode",
+            "timeout": 5
           }
         ]
       }

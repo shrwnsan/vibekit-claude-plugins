@@ -16,6 +16,7 @@
  *   shouldNudge({intervalMs, nowMs, lastNudgeAtMs, nudgedFor,
  *                lastPaneOpenAtMs, labels}) → bool   (nudge cadence gate)
  *   pickPreArm(cls, candidates, user) → { cls } | { reason } (pre-armed confirm)
+ *   isGateActive(mode, allModes) → bool            (mode-aware display gate)
  *   mergeDisabledClass(rawText, label) → { text?, added?, error? } (config write)
  *
  * Privacy mirrors the rest of reflex: labels, counts, rates — never
@@ -153,6 +154,19 @@ export function pickPreArm(cls, candidates, user = {}) {
 		return { reason: already ? "already-disabled" : "not-disableable" };
 	}
 	return { cls: match };
+}
+
+// -- Gate-active check (mode awareness) -------------------------------------------
+// The gate acts only in auto mode — or, with REFLEX_ALL_MODES=1, ask/deny in
+// every mode except bypassPermissions. The widget's ambient surfaces (status
+// line, hint suffix, toasts, nudges) must follow the same invariant: a health
+// display for a gate that isn't gating is a lie in the other direction.
+// Mirrors reflex-gate.mjs's `gated` line exactly — including the undefined-
+// mode fall-through under allModes; parity over prettiness. Keep in sync.
+
+export function isGateActive(mode, allModes = false) {
+	const m = String(mode ?? "");
+	return m === "auto" || (allModes === true && m !== "bypassPermissions");
 }
 
 // -- Config mutation -------------------------------------------------------------------

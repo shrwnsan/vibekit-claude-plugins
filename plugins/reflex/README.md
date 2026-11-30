@@ -106,7 +106,7 @@ tail -f ~/.local/share/reflex/verdicts.jsonl
 | `REFLEX_TIMEOUT_MS` | `3000` | Per-provider timeout (kept tight: hooks stall tool calls) |
 | `REFLEX_MAX_FAILURES` | `3` | Consecutive failures → provider disabled |
 | `REFLEX_RECOVERY_MS` | `1800000` | Disabled-provider cooldown before a retry (30 min) |
-| `REFLEX_LOG` | `~/.local/share/reflex/verdicts.jsonl` | Verdict log (one JSON per line); `off` disables logging (the gate still decides) |
+| `REFLEX_LOG` | `~/.local/share/reflex/verdicts.jsonl` | Verdict log (one JSON per line); `off` disables logging (the gate still decides). Rotates at 3 MiB: the live file restarts and one prior generation is kept as `verdicts.jsonl.1` (overwritten each rotation) |
 | `REFLEX_COST_PER_MTOK` | `0.042` | $/M input tokens for `/reflex:tune` cost stats (output free) |
 | `REFLEX_ALL_MODES` | – | `1` = also gate non-auto modes (ask/deny only; reflex never allows outside auto; `bypassPermissions` always excluded) |
 | `REFLEX_DISABLED` | – | `1` = kill switch (silent exit) |

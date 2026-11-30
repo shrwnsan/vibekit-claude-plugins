@@ -49,7 +49,9 @@
  *                         recovery cooldown elapses (default 3)
  *   REFLEX_RECOVERY_MS    provider recovery cooldown (default 1800000)
  *   REFLEX_LOG            verdict log path ("off" disables logging; the gate
- *                         still decides — only the accounting goes dark)
+ *                         still decides — only the accounting goes dark).
+ *                         The log rotates at 3 MiB: the live file restarts,
+ *                         one prior generation is kept as verdicts.jsonl.1.
  *   REFLEX_CONFIG         config file path (default ~/.claude/reflex-config.json)
  *   REFLEX_ALL_MODES      "1" → also gate non-auto modes (ask/deny only;
  *                                                    bypassPermissions never)
@@ -82,9 +84,9 @@
  * decision-gate.ts (MIT, Copyright (c) 2026 shrwnsan). This file is
  * Apache-2.0 as part of vibekit.
  */
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, dirname, sep } from "node:path";
+import { basename, join, dirname, sep } from "node:path";
 
 // Home-relative abbreviation for the paths reflex itself authors: the logged
 // `cwd` and the working directory in the provider state prompt. Consistent
@@ -417,12 +419,46 @@ function tightenPerms(p) {
 	} catch { /* best-effort */ }
 }
 
+// Rotation: the log is user-private accounting, but reflex-tune and
+// reflex-status read it whole on every widget recompute, and the mods
+// runtime caps $.fs.read at 4 MiB — unbounded growth eventually taxes every
+// reader and breaks any future mod-side read. Keep ONE prior generation
+// (verdicts.jsonl.1, overwritten next rotation) and stamp a kind:"rotation"
+// marker line into the fresh log so the seam is visible to readers and the
+// operator. Called from logLine only — the gate is the hot writer; tune
+// --record and the repo-side correlator stay append-only and the next gate
+// write rotates. Appends open by path on every call, so a concurrent
+// session's line written mid-rotation simply lands in the new file — no
+// stale fds, no torn lines. Rotation resets the live corpus: tune stats
+// restart from the fresh log, prior history stays in the .1 file.
+const LOG_ROTATE_BYTES = 3 * 1024 * 1024; // keep the live log under the 4 MiB mods $.fs.read cap
+
+function rotateLogIfNeeded(p) {
+	let st;
+	try {
+		st = statSync(p);
+	} catch {
+		return; // missing log (fresh install / first write): nothing to rotate
+	}
+	if (!st.isFile() || st.size <= LOG_ROTATE_BYTES) return;
+	try {
+		renameSync(p, p + ".1");
+		appendFileSync(p, JSON.stringify({
+			ts: new Date().toISOString(),
+			kind: "rotation",
+			rotatedTo: basename(p) + ".1",
+			bytes: st.size,
+		}) + "\n", { mode: 0o600 });
+	} catch { /* rotation is accounting hygiene — never worth breaking gating */ }
+}
+
 function logLine(cfg, obj) {
 	if (!cfg.log) return; // REFLEX_LOG=off: decisions unaffected, accounting dark
 	try {
 		// 0700/0600: the log stores verbatim command text — anything typed,
 		// including inline credentials — so it is user-private by construction
 		mkdirSync(dirname(cfg.log), { recursive: true, mode: 0o700 });
+		rotateLogIfNeeded(cfg.log);
 		tightenPerms(cfg.log);
 		appendFileSync(cfg.log, JSON.stringify(obj) + "\n", { mode: 0o600 });
 	} catch { /* logging must never break gating */ }

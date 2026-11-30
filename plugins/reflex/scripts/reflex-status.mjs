@@ -282,6 +282,14 @@ if (logLines !== null) {
 }
 console.log(logDesc);
 
+// Prior generation (the gate rotates at 3 MiB, keeping verdicts.jsonl.1):
+// awareness only — the live log is the stats corpus, history lives in the .1.
+try {
+	const prior = cfg.log + ".1";
+	const pst = statSync(prior);
+	if (pst.isFile()) console.log(`prior generation: ${tildify(prior)} (${(pst.size / 1024).toFixed(0)} KB) — rotated history, not scanned for stats`);
+} catch { /* no rotation yet */ }
+
 if (logLines === null) {
 	console.log("no verdicts yet — reflex records once the PreToolUse hook first fires");
 	process.exit(0);

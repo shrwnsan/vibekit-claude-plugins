@@ -108,6 +108,7 @@ tail -f ~/.local/share/reflex/verdicts.jsonl
 | `REFLEX_RECOVERY_MS` | `1800000` | Disabled-provider cooldown before a retry (30 min) |
 | `REFLEX_LOG` | `~/.local/share/reflex/verdicts.jsonl` | Verdict log (one JSON per line); `off` disables logging (the gate still decides). Rotates at 3 MiB: the live file restarts and one prior generation is kept as `verdicts.jsonl.1` (overwritten each rotation) |
 | `REFLEX_COST_PER_MTOK` | `0.042` | $/M input tokens for `/reflex:tune` cost stats (output free) |
+| `REFLEX_NUDGE_HOURS` | off | Session override of the config `nudgeHours` checkpoint cadence (hours > 0; present-but-invalid → off; see Config file below) |
 | `REFLEX_ALL_MODES` | – | `1` = also gate non-auto modes (ask/deny only; reflex never allows outside auto; `bypassPermissions` always excluded) |
 | `REFLEX_DISABLED` | – | `1` = kill switch (silent exit) |
 
@@ -122,7 +123,8 @@ optional, unknown keys ignored:
   "version": 1,
   "thresholds": { "deny": 0.85, "ask": 0.55 },
   "disabledClasses": [".env file"],
-  "disabledProviders": ["liquid"]
+  "disabledProviders": ["liquid"],
+  "nudgeHours": 24
 }
 ```
 
@@ -143,6 +145,15 @@ the class from its list whole.
 whole — the same deliberate loosening as `disabledClasses`, one level up:
 with every provider disabled, model-chain commands fall through to Claude
 Code's own classifier as usual.
+
+`nudgeHours` is the opt-in checkpoint cadence for pending tune candidates:
+every N hours, one toast — "N tune candidates pending — /reflex-health" —
+while candidates stay un-actioned. Off by default (rising-edge toasts
+already announce each new candidate once). A nudge never repeats for the
+same candidate set: re-arming requires a material change, and opening the
+pane answers the nudge — no further nudges until something changes.
+`REFLEX_NUDGE_HOURS` overrides it for a session (present-but-invalid → off;
+env is explicit).
 
 > **Warning: disabling a class or provider is a deliberate loosening of the gate.** A
 > disabled secrets class no longer preempts the read-only allow — with
@@ -318,12 +329,22 @@ reload, so a change lands on the next session.
 **Disable takes two presses.** The pane's `Disable…` button only arms the
 row — a second, explicit `Yes, disable` (or `Keep`) commits it. An
 accidental click can no longer silence a pattern class; the confirm state
-lives in `$.state` and clears itself on either answer or the next poll.
+lives in `$.state`, survives background recomputes (your in-flight confirm
+is not the poll's to cancel), and clears on either answer or the next pane
+open. `/reflex-health <class>` opens the pane with that class's confirm
+already armed — one press on `Yes, disable` applies it; a stale or
+non-disableable name toasts the miss instead of arming.
 
 **Toast alarms fire on rising edges only.** A NEW trip (deny overridden is
 the headline) or a NEW tune candidate gets one toast and is never
 re-announced on later polls. Seen-state persists in the plugin store and is
 shared across sessions: what another session already announced is not news.
+
+**The nudge checkpoint** (`nudgeHours`, opt-in, off by default) is the one
+exception to rising-edges-only: every N hours, one toast names the pending
+candidate count while candidates stay un-actioned. Same-set nudges never
+repeat, and an open of the pane (any session) answers the nudge —
+`REFLEX_NUDGE_HOURS` overrides per session.
 
 **The `/reflex-health` pane** (alias `/reflex:health`). Per-class stats —
 asks, distinct sessions, override rate, p50/p95 approval latency, token

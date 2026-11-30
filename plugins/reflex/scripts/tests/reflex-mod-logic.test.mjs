@@ -13,6 +13,8 @@ import {
 	diffTrips,
 	diffCandidates,
 	shouldRecompute,
+	shouldNudge,
+	pickPreArm,
 	classDisablePlan,
 	mergeDisableConfig,
 	formatClassCompact,
@@ -222,4 +224,74 @@ test("formatClassCompact: long names truncate at 34 with the glyph kept", () => 
 	assert.ok(out[0].name.startsWith("▲ "));
 	assert.ok(out[0].name.endsWith("…"));
 	assert.equal(out[0].raw.length, 66); // 66 = '▲ ' + the 64-char class
+});
+
+// -- shouldNudge (opt-in checkpoint cadence) --------------------------------------
+
+const nudge = (over = {}) => shouldNudge({
+	intervalMs: 24 * 3600_000,
+	nowMs: 1_000_000,
+	lastNudgeAtMs: null,
+	nudgedFor: [],
+	lastPaneOpenAtMs: null,
+	labels: ["a", "b"],
+	...over,
+});
+
+test("shouldNudge: off (0, negative, NaN) never nudges", () => {
+	assert.equal(nudge({ intervalMs: 0 }), false);
+	assert.equal(nudge({ intervalMs: -1 }), false);
+	assert.equal(nudge({ intervalMs: NaN }), false);
+});
+test("shouldNudge: no pending candidates is silence", () => {
+	assert.equal(nudge({ labels: [] }), false);
+});
+test("shouldNudge: first nudge after enabling fires even with an old pane open", () => {
+	assert.equal(nudge(), true);
+	assert.equal(nudge({ lastPaneOpenAtMs: 999_999 }), true);
+});
+test("shouldNudge: same candidate set (order/dupes ignored) is not news", () => {
+	assert.equal(nudge({ lastNudgeAtMs: 0, nudgedFor: ["b", "a"] }), false);
+	assert.equal(nudge({ lastNudgeAtMs: 0, nudgedFor: ["a", "b", "a"] }), false);
+});
+test("shouldNudge: material change re-arms the content, cadence still gates the timing", () => {
+	// within the window: quiet — a fresh candidate is announced by its own
+	// rising-edge toast; the nudge is the periodic checkpoint, not a rebroadcast
+	assert.equal(nudge({ lastNudgeAtMs: 999_000, nudgedFor: ["a"] }), false);
+	assert.equal(nudge({ lastNudgeAtMs: 999_000, nudgedFor: ["a", "b", "c"] }), false);
+	// window elapsed: the changed set fires
+	assert.equal(nudge({ lastNudgeAtMs: 1_000_000 - 25 * 3600_000, nudgedFor: ["a"] }), true);
+	assert.equal(nudge({ lastNudgeAtMs: 1_000_000 - 25 * 3600_000, nudgedFor: ["a", "b", "c"] }), true);
+});
+test("shouldNudge: pane opened after the last nudge means responded — silence", () => {
+	assert.equal(nudge({ lastNudgeAtMs: 0, nudgedFor: ["x"], lastPaneOpenAtMs: 500_000 }), false);
+	assert.equal(nudge({ lastNudgeAtMs: 1_000_000 - 25 * 3600_000, nudgedFor: ["x"], lastPaneOpenAtMs: 1_000_000 - 3600_000 }), false);
+});
+test("shouldNudge: pane open BEFORE the last nudge does not suppress", () => {
+	assert.equal(nudge({ lastNudgeAtMs: 1_000_000 - 25 * 3600_000, nudgedFor: ["x"], lastPaneOpenAtMs: 1_000_000 - 26 * 3600_000 }), true);
+});
+test("shouldNudge: cadence not elapsed → quiet; elapsed → fire", () => {
+	assert.equal(nudge({ lastNudgeAtMs: 1_000_000 - 23 * 3600_000, nudgedFor: ["x"] }), false);
+	assert.equal(nudge({ lastNudgeAtMs: 1_000_000 - 25 * 3600_000, nudgedFor: ["x"] }), true);
+});
+
+// -- pickPreArm (pre-armed confirm from the command argument) ----------------------
+
+const cands = [{ class: "model:typesafe" }, { class: "fastpath:ask:git-push" }];
+const user = { disabledClasses: [".env file"], disabledProviders: ["liquid"] };
+
+test("pickPreArm: live candidate arms the confirm", () => {
+	assert.deepEqual(pickPreArm("model:typesafe", cands, {}), { cls: "model:typesafe" });
+	assert.deepEqual(pickPreArm("  fastpath:ask:git-push  ", cands, user), { cls: "fastpath:ask:git-push" }); // trimmed paste
+});
+test("pickPreArm: unknown or empty class is a miss, never an arm", () => {
+	assert.deepEqual(pickPreArm("model:liquid", cands, user), { reason: "not-a-candidate" });
+	assert.deepEqual(pickPreArm("", cands, user), { reason: "not-a-candidate" });
+	assert.deepEqual(pickPreArm(undefined, cands, user), { reason: "not-a-candidate" });
+});
+test("pickPreArm: already-disabled classes are told apart from unexpressable ones", () => {
+	assert.deepEqual(pickPreArm("model:liquid", [{ class: "model:liquid" }], user), { reason: "already-disabled" });
+	assert.deepEqual(pickPreArm("fastpath:secrets:.env file", [{ class: "fastpath:secrets:.env file" }], user), { reason: "already-disabled" });
+	assert.deepEqual(pickPreArm("other", [{ class: "other" }], user), { reason: "not-disableable" });
+	assert.deepEqual(pickPreArm("fastpath:allow:read-only", [{ class: "fastpath:allow:read-only" }], user), { reason: "not-disableable" });
 });

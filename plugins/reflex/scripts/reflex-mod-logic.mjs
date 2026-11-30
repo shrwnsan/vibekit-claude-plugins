@@ -13,6 +13,9 @@
  *   diffTrips(prev, next)        → { newTrips[] }            (rising edges only)
  *   diffCandidates(prevSeen, next) → { newCandidates[] }     (rising edges only)
  *   shouldRecompute(prev, next, ageMs, minIntervalMs) → bool (stat-gating)
+ *   shouldNudge({intervalMs, nowMs, lastNudgeAtMs, nudgedFor,
+ *                lastPaneOpenAtMs, labels}) → bool   (nudge cadence gate)
+ *   pickPreArm(cls, candidates, user) → { cls } | { reason } (pre-armed confirm)
  *   mergeDisabledClass(rawText, label) → { text?, added?, error? } (config write)
  *
  * Privacy mirrors the rest of reflex: labels, counts, rates — never
@@ -100,6 +103,56 @@ export function diffCandidates(prevSeen = [], nextCandidates = []) {
 export function shouldRecompute(prev, next, ageMs, minIntervalMs = 10 * 60 * 1000) {
 	const changed = next == null || next.size !== prev?.size || next.mtimeMs !== prev?.mtimeMs;
 	return Boolean(changed) || (Number.isFinite(ageMs) && ageMs >= minIntervalMs);
+}
+
+// -- Nudge cadence (opt-in checkpoint) ------------------------------------------
+// research-001 decision 6: signal-bound, time-bound checkpoint — one toast
+// per interval when un-actioned candidates are pending. Re-arm only on
+// material change (the candidate SET, not the count: same size, different
+// names is news). An open of the pane after the last nudge means "responded"
+// — stop nudging until something changes. The first nudge after enabling
+// always fires (never-nudged skips the pane and cadence guards) so the
+// opt-in confirms itself; presence-bound repetition stays out (wallpaper).
+
+export function shouldNudge({ intervalMs, nowMs, lastNudgeAtMs = null, nudgedFor = [], lastPaneOpenAtMs = null, labels = [] }) {
+	if (!(Number.isFinite(intervalMs) && intervalMs > 0)) return false; // off by config/env
+	if (!Array.isArray(labels) || labels.length === 0) return false; // nothing pending
+	const key = (xs) => [...new Set(xs)].sort().join("\n");
+	if (lastNudgeAtMs != null && key(nudgedFor) === key(labels)) return false; // already nudged for exactly this
+	if (lastNudgeAtMs != null && Number.isFinite(lastPaneOpenAtMs) && lastPaneOpenAtMs > lastNudgeAtMs) return false; // responded since
+	if (Number.isFinite(lastNudgeAtMs) && Number.isFinite(nowMs) && nowMs - lastNudgeAtMs < intervalMs) return false; // cadence not elapsed
+	return true;
+}
+
+// -- Pre-armed confirm (command argument) -----------------------------------------
+// "/reflex-health <class>" opens the pane with that class's two-step disable
+// already armed — one press on "Yes, disable" applies it. The confirm itself
+// stays: proposals never self-apply (research-001). Arming requires a LIVE
+// candidate whose disable the config can express; anything else returns a
+// reason string for the caller to toast — never a silent no-op.
+
+export function pickPreArm(cls, candidates, user = {}) {
+	const name = String(cls ?? "").trim();
+	if (!name) return { reason: "not-a-candidate" };
+	const match = (Array.isArray(candidates) ? candidates : [])
+		.map((c) => String(c?.class ?? ""))
+		.find((c) => c === name);
+	if (!match) return { reason: "not-a-candidate" };
+	if (classDisablePlan(match, user) === null) {
+		// Distinguish "already disabled" from "a disable entry can't express
+		// this class" so the toast tells the operator which world they're in.
+		let already = false;
+		if (match.startsWith("model:")) {
+			already = Array.isArray(user.disabledProviders) && user.disabledProviders.includes(match.slice(6));
+		} else if (match.startsWith("fastpath:")) {
+			const rest = match.slice("fastpath:".length);
+			const kindEnd = rest.indexOf(":");
+			const label = kindEnd > 0 ? rest.slice(kindEnd + 1) : "";
+			already = Array.isArray(user.disabledClasses) && user.disabledClasses.includes(label);
+		}
+		return { reason: already ? "already-disabled" : "not-disableable" };
+	}
+	return { cls: match };
 }
 
 // -- Config mutation -------------------------------------------------------------------

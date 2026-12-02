@@ -146,8 +146,13 @@ function runCheck(cfg, env, manifestVersion) {
 		if (lines === null) {
 			infos.push(`no verdict log yet (${cfg.log}) — the watch starts when the gate first fires`);
 		} else {
+			// Trip memory spans the kept generation: rotation moves outcome
+			// labels into verdicts.jsonl.1, and a crossed hard boundary must
+			// not go quiet because the live log restarted. Scan the .1 too
+			// (bounded: one ~3 MiB generation; absent → no prior lines).
+			const prior = readJsonLines(cfg.log + ".1") ?? [];
 			// The headline: a verdict the gate refused was executed anyway.
-			const denyOverridden = lines.some((l) => l.kind === "outcome" && l.verdict === "deny" && l.outcome === "overridden");
+			const denyOverridden = lines.concat(prior).some((l) => l.kind === "outcome" && l.verdict === "deny" && l.outcome === "overridden");
 			if (denyOverridden) trips.push("deny overridden — a refused command ran anyway; the hard boundary has been crossed");
 			try {
 				const m = statSync(cfg.log).mode & 0o777;
@@ -281,6 +286,14 @@ if (logLines !== null) {
 	logDesc = `verdict log: ${tildify(cfg.log)}${sizeNote} — ${permsNote}`;
 }
 console.log(logDesc);
+
+// Prior generation (the gate rotates at 3 MiB, keeping verdicts.jsonl.1):
+// awareness only — the live log is the stats corpus, history lives in the .1.
+try {
+	const prior = cfg.log + ".1";
+	const pst = statSync(prior);
+	if (pst.isFile()) console.log(`prior generation: ${tildify(prior)} (${(pst.size / 1024).toFixed(0)} KB) — rotated history, not scanned for stats`);
+} catch { /* no rotation yet */ }
 
 if (logLines === null) {
 	console.log("no verdicts yet — reflex records once the PreToolUse hook first fires");

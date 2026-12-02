@@ -49,7 +49,9 @@
  *                         recovery cooldown elapses (default 3)
  *   REFLEX_RECOVERY_MS    provider recovery cooldown (default 1800000)
  *   REFLEX_LOG            verdict log path ("off" disables logging; the gate
- *                         still decides — only the accounting goes dark)
+ *                         still decides — only the accounting goes dark).
+ *                         The log rotates at 3 MiB: the live file restarts,
+ *                         one prior generation is kept as verdicts.jsonl.1.
  *   REFLEX_CONFIG         config file path (default ~/.claude/reflex-config.json)
  *   REFLEX_ALL_MODES      "1" → also gate non-auto modes (ask/deny only;
  *                                                    bypassPermissions never)
@@ -82,9 +84,9 @@
  * decision-gate.ts (MIT, Copyright (c) 2026 shrwnsan). This file is
  * Apache-2.0 as part of vibekit.
  */
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, dirname, sep } from "node:path";
+import { basename, join, dirname, sep } from "node:path";
 
 // Home-relative abbreviation for the paths reflex itself authors: the logged
 // `cwd` and the working directory in the provider state prompt. Consistent
@@ -417,12 +419,46 @@ function tightenPerms(p) {
 	} catch { /* best-effort */ }
 }
 
+// Rotation: the log is user-private accounting, but reflex-tune and
+// reflex-status read it whole on every widget recompute, and the mods
+// runtime caps $.fs.read at 4 MiB — unbounded growth eventually taxes every
+// reader and breaks any future mod-side read. Keep ONE prior generation
+// (verdicts.jsonl.1, overwritten next rotation) and stamp a kind:"rotation"
+// marker line into the fresh log so the seam is visible to readers and the
+// operator. Called from logLine only — the gate is the hot writer; tune
+// --record and the repo-side correlator stay append-only and the next gate
+// write rotates. Appends open by path on every call, so a concurrent
+// session's line written mid-rotation simply lands in the new file — no
+// stale fds, no torn lines. Rotation resets the live corpus: tune stats
+// restart from the fresh log, prior history stays in the .1 file.
+const LOG_ROTATE_BYTES = 3 * 1024 * 1024; // keep the live log under the 4 MiB mods $.fs.read cap
+
+function rotateLogIfNeeded(p) {
+	let st;
+	try {
+		st = statSync(p);
+	} catch {
+		return; // missing log (fresh install / first write): nothing to rotate
+	}
+	if (!st.isFile() || st.size <= LOG_ROTATE_BYTES) return;
+	try {
+		renameSync(p, p + ".1");
+		appendFileSync(p, JSON.stringify({
+			ts: new Date().toISOString(),
+			kind: "rotation",
+			rotatedTo: basename(p) + ".1",
+			bytes: st.size,
+		}) + "\n", { mode: 0o600 });
+	} catch { /* rotation is accounting hygiene — never worth breaking gating */ }
+}
+
 function logLine(cfg, obj) {
 	if (!cfg.log) return; // REFLEX_LOG=off: decisions unaffected, accounting dark
 	try {
 		// 0700/0600: the log stores verbatim command text — anything typed,
 		// including inline credentials — so it is user-private by construction
 		mkdirSync(dirname(cfg.log), { recursive: true, mode: 0o700 });
+		rotateLogIfNeeded(cfg.log);
 		tightenPerms(cfg.log);
 		appendFileSync(cfg.log, JSON.stringify(obj) + "\n", { mode: 0o600 });
 	} catch { /* logging must never break gating */ }
@@ -454,10 +490,51 @@ function decide(cfg, decision, reason, extra = {}) {
 
 // -- Main ------------------------------------------------------------------------
 
+// -- Observe mode (--observe-mode): the permission-mode stamp ---------------------
+// The health widget must know the permission mode so its ambient surfaces can
+// stay quiet when the gate isn't acting (default/plan/acceptEdits/dontAsk, and
+// bypassPermissions always). No mod event carries the mode, so hooks.json adds
+// a UserPromptSubmit hook that re-runs this script with --observe-mode: read
+// permission_mode off the hook stdin (BaseHookInput), stamp it into
+// failstate.json on change, exit 0. Stdout must stay EMPTY — UserPromptSubmit
+// stdout on exit 0 is fed to the model as context. An older gate without this
+// flag ignores argv, falls through the normal path, finds no command in the
+// UserPromptSubmit input, and exits silently — backward-safe under version
+// drift. Written only on change, so the stamp costs nothing in steady state.
+// The normal path stamps too (in main, on every gated-or-not Bash call): while
+// the operator is working the stamp corrects within one tool call, not one
+// prompt.
+
+// One stamp write. A concurrent chain-failure save can lose this write or
+// vice versa (both are read-modify-write on a tiny 0600 file) — worst case is
+// a stale mode stamp or a failure count off by one until the next event;
+// mode transitions are human-rare.
+function stampMode(cfg, mode) {
+	try {
+		if (typeof mode !== "string" || !mode) return;
+		const state = loadFailState(cfg);
+		if (state.mode === mode) return; // unchanged: no write, no mtime churn
+		state.mode = mode;
+		state.modeAtMs = Date.now();
+		saveFailState(cfg, state);
+	} catch { /* stamping is display accounting — never worth breaking gating */ }
+}
+
+function observeModeStamp(cfg) {
+	return async () => {
+		let raw = "";
+		for await (const chunk of process.stdin) raw += chunk;
+		let input;
+		try { input = JSON.parse(raw); } catch { return; }
+		stampMode(cfg, input?.permission_mode ?? input?.permissionMode);
+	};
+}
+
 async function main() {
 	const t0 = Date.now();
 	const env = process.env;
 	const cfg = resolveConfig(env);
+	if (process.argv.includes("--observe-mode")) return observeModeStamp(cfg)();
 	if (cfg.disabled || cfg.providers.length === 0) return; // silent: classifier hand-off
 
 	let raw = "";
@@ -477,6 +554,7 @@ async function main() {
 	const mode = input?.permission_mode ?? input?.permissionMode;
 	const gated = mode === "auto"
 		|| (cfg.allModes && mode !== "bypassPermissions");
+	stampMode(cfg, mode); // the widget's display gate reads this (see observe mode above)
 	if (!gated) return; // silent: untouched default flow
 
 	const logCommon = {

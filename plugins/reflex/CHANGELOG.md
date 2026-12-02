@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.5.0 (2026-11-30)
+
+- **Verdict log rotation** (gate-side): the log rotates at 3 MiB — the live
+  file restarts, one prior generation is kept as `verdicts.jsonl.1`
+  (overwritten each rotation), and a `kind:"rotation"` marker line opens
+  the fresh log. tune/status read the log whole on every widget recompute
+  and the mods runtime caps `$.fs.read` at 4 MiB; growth is now bounded.
+  `reflex-status` report mode names the kept generation when present, and
+  `--check`'s deny-override trip scans the kept generation too — a crossed
+  hard boundary outlives one rotation instead of going quiet at it.
+  Rotation resets the live stats corpus (history stays in the .1); tune
+  `--record` and the repo-side correlator stay append-only.
+- **`/reflex:health` alias** of the health pane: `commands/health.md`
+  registers the namespaced name; its markdown body (status `--check` + tune
+  report) is the no-pane fallback. Verified headlessly that a markdown
+  command's run fires `command.run` under the namespaced name — the mod
+  intercepts both names through a shared opener.
+- **Pre-armed confirm**: `/reflex-health <class>` (alias works too) opens
+  the pane with that class's two-step disable already armed — one press on
+  `Yes, disable` applies it. The confirm itself stays (proposals never
+  self-apply); a stale or non-disableable name toasts the miss instead of
+  arming. In-flight confirms now survive background recomputes (cleared on
+  answer or the next pane open, not by the poll).
+- **Mode-aware display**: the widget never learned the gate is auto-mode-
+  only — it showed "✓ reflex ok" in default/plan/accept/bypass modes where
+  nothing was being gated. The gate now stamps `permission_mode` into
+  failstate.json (new `UserPromptSubmit` hook running `--observe-mode`, plus
+  every gated-or-not Bash call — on change only), and the widget's ambient
+  surfaces follow the gate's own invariant (`isGateActive`, mirroring the
+  gate's `gated` line): no gating in this mode → no hint suffix, no warn
+  line, no toasts, no nudges; the pane shows a frozen-state banner and
+  stays openable for explicit inspection. A session with no stamp yet fails
+  toward visible; `REFLEX_ALL_MODES` widens the display scope exactly as it
+  widens the gate's.
+- **Opt-in nudge checkpoint** (`nudgeHours` config key,
+  `REFLEX_NUDGE_HOURS` session override, off by default): every N hours,
+  one toast names pending candidates while they stay un-actioned.
+  Same-set nudges never repeat (re-arm on material change only); opening
+  the pane answers the nudge. Toasts still carry no actions on this build —
+  the pre-armed confirm is the one-press apply.
+- Suite **45 mod-logic tests** (+8 nudge, +3 pre-arm, +2 mode gate), 3
+  rotation + 6 mode-stamp tests (async-spawned gate); README, config docs,
+  and the stale 0.4.13 pane-layout paragraph updated.
+
 ## 0.4.13 (2026-11-30)
 
 - **One view for ask classes at every pane width** (operator-approved

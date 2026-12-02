@@ -23,6 +23,8 @@ declare module 'claude-code' {
         namesExpanded: boolean
         candidates: { class?: string; reasons?: string[] }[]
         atMs: number
+        gateOn: boolean
+        mode: string | null
       }
     }
   }

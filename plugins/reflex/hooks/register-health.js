@@ -1,4 +1,5 @@
-// reflex health-widget mod — status line, rising-edge toasts, /reflex-health pane.
+// reflex health-widget mod — status line, rising-edge toasts, /reflex-health
+// pane (alias /reflex:health via commands/health.md).
 //
 // The widget READS the verdict log's stats and DRAWS. It never changes gate
 // behavior except the explicit "disable" press, which requires a second
@@ -32,7 +33,7 @@ const PANE = 'reflex-health';
 const POLL_MS = 60_000;
 const RECOMPUTE_MIN_MS = 10 * 60 * 1000; // quiet-box re-check floor for trips
 
-const INITIAL = { ready: false, stats: null, trips: [], infos: [], candidates: [], pendingDisable: null, namesExpanded: false, atMs: 0 };
+const INITIAL = { ready: false, stats: null, trips: [], infos: [], candidates: [], pendingDisable: null, namesExpanded: false, atMs: 0, gateOn: true, mode: null };
 // One reactive snapshot, written ONLY by poll() and press handlers — the pane
 // hook reads it, which subscribes it: a write redraws. The atom ref must be
 // inline string literals (the validator's static scan reads them); they must
@@ -63,6 +64,38 @@ async function seen($) {
 	return { trips: Array.isArray(base.trips) ? base.trips : [], candidates: Array.isArray(base.candidates) ? base.candidates : [] };
 }
 
+async function nudgeState($) {
+	const s = await $.store.get('nudge');
+	const base = typeof s === 'object' && s !== null ? s : {};
+	return { atMs: Number.isFinite(base.atMs) ? base.atMs : null, forLabels: Array.isArray(base.forLabels) ? base.forLabels : [] };
+}
+
+async function paneOpenAtMs($) {
+	const s = await $.store.get('pane');
+	const at = typeof s === 'object' && s !== null ? Number(s.atMs) : NaN;
+	return Number.isFinite(at) ? at : null;
+}
+
+// Nudge cadence: env REFLEX_NUDGE_HOURS wins (present-but-garbage → off —
+// env is explicit), then config key "nudgeHours" (hours > 0), else off.
+// Default stays off: the rising-edge toasts already cover the news; this is
+// the opt-in checkpoint for pending candidates (research-001 decision 6).
+async function nudgeIntervalMs($) {
+	const envV = await $.env.get('REFLEX_NUDGE_HOURS');
+	if (envV != null && String(envV).trim() !== '') {
+		const n = Number(envV);
+		return Number.isFinite(n) && n > 0 ? n * 3_600_000 : 0;
+	}
+	const p = await paths($);
+	try {
+		const cfg = JSON.parse(await $.fs.read(p.cfg));
+		const n = Number(cfg?.nudgeHours);
+		return Number.isFinite(n) && n > 0 ? n * 3_600_000 : 0;
+	} catch {
+		return 0; // missing/unreadable config: no nudge schedule known
+	}
+}
+
 async function paths($) {
 	const home = (await $.env.get('HOME')) ?? '';
 	const logOver = await $.env.get('REFLEX_LOG');
@@ -70,6 +103,7 @@ async function paths($) {
 	return {
 		log: logOver || home + '/.local/share/reflex/verdicts.jsonl',
 		cfg: cfgOver || home + '/.claude/reflex-config.json',
+		state: (await $.env.get('REFLEX_STATE_FILE')) || home + '/.local/share/reflex/failstate.json',
 	};
 }
 
@@ -94,6 +128,27 @@ async function poll($) {
 	polling = true;
 	try {
 		const p = await paths($);
+		// Mode stamp (the gate's --observe-mode UserPromptSubmit hook writes it
+		// on every prompt, on change): the ambient surfaces follow the gate's
+		// own invariant — no gating in this mode, no health display. Read on
+		// EVERY tick: the stamp can change while the log stands still.
+		let mode = null;
+		try {
+			const st = JSON.parse(await $.fs.read(p.state));
+			mode = typeof st?.mode === 'string' && st.mode ? st.mode : null;
+		} catch { /* absent/unreadable: pre-stamp install — fail toward visible */ }
+		const gateOn = isGateActive(mode, (await $.env.get('REFLEX_ALL_MODES')) === '1');
+		if (!gateOn) {
+			// Inactive: clear the warn line, park the atom (the hint hook reads
+			// gateOn off the snapshot and stays silent), and reset the
+			// recompute gate so flipping back to a gating mode recomputes at
+			// once instead of waiting out the quiet-box floor.
+			await update($, health, (s) => ({ ...s, ready: false, gateOn: false, mode, pendingDisable: s.pendingDisable ?? null }));
+			try { $.ui.status(undefined); } catch { /* best-effort */ }
+			lastStamp = null;
+			lastComputeMs = 0;
+			return;
+		}
 		// Stat only — never $.fs.read the JSONL (4 MiB cap; the log outgrows it).
 		let stamp = null;
 		try {
@@ -107,7 +162,7 @@ async function poll($) {
 		lastComputeMs = nowMs;
 
 		if (stamp === null) {
-			await update($, health, () => ({ ...INITIAL }));
+			await update($, health, () => ({ ...INITIAL, gateOn: true, mode }));
 			$.ui.status('no verdicts yet');
 			return;
 		}
@@ -149,7 +204,29 @@ async function poll($) {
 		}
 		await $.store.set('seen', { trips, candidates: labels });
 
-		await update($, health, (s) => ({ ...s, ready: true, stats, trips, infos, candidates, pendingDisable: null, atMs: nowMs }));
+		// Opt-in nudge checkpoint: one toast per cadence interval while
+		// un-actioned candidates stay pending — suppressed by a pane open
+		// since the last nudge, re-armed only by a material change in the
+		// candidate set. State lives in $.store: cross-session, so a nudge
+		// in one session arms the cadence everywhere (research-001 decision 6).
+		try {
+			const intervalMs = await nudgeIntervalMs($);
+			const nudged = await nudgeState($);
+			const paneAt = await paneOpenAtMs($);
+			const labelsSorted = [...labels].sort();
+			if (shouldNudge({ intervalMs, nowMs, lastNudgeAtMs: nudged.atMs, nudgedFor: nudged.forLabels, lastPaneOpenAtMs: paneAt, labels: labelsSorted })) {
+				$.ui.toast('reflex: ' + labels.length + ' tune candidates pending — /reflex-health');
+				await $.store.set('nudge', { atMs: nowMs, forLabels: labelsSorted });
+			}
+		} catch (err) {
+			logOnce($, 'nudge: ' + (err?.message ?? String(err)));
+		}
+
+		// pendingDisable is preserved, not reset: an in-flight two-step
+		// confirm is the operator's action — a background recompute must not
+		// cancel it. Stale armed confirms are cleared on the next pane open
+		// (openHealthPane), not on a timer.
+		await update($, health, (s) => ({ ...s, ready: true, stats, trips, infos, candidates, pendingDisable: s.pendingDisable ?? null, atMs: nowMs, gateOn: true, mode }));
 		// Surface routing: the warning-styled status line (⚠ + yellow, engine
 		// fixed) carries ONLY warn-states — trips, LOG=off, no log. Healthy
 		// clears it and lives in the dim PromptHint suffix instead (see the
@@ -168,7 +245,7 @@ async function poll($) {
 
 // Module-level gate for the poll's recompute decision (pure, from logic's
 // rule): size/mtime change, first run, or aged past the quiet-box floor.
-import { parseTuneJson, parseCheckOutput } from '../scripts/reflex-mod-logic.mjs';
+import { parseTuneJson, parseCheckOutput, shouldNudge, pickPreArm, isGateActive } from '../scripts/reflex-mod-logic.mjs';
 function shouldRecomputeNow(prevStamp, stamp, ageMs) {
 	return Boolean(stamp == null || prevStamp == null || stamp.size !== prevStamp.size || stamp.mtimeMs !== prevStamp.mtimeMs) ||
 		(Number.isFinite(ageMs) && ageMs >= RECOMPUTE_MIN_MS);
@@ -237,8 +314,65 @@ async function markCandidatesSeen($, labels) {
 const GLYPH = { ok: '✓', candidate: '▲', trip: '⚠', disabled: '○' };
 //   ✓ healthy   ▲ tune candidate (actionable proposal)
 //   ⚠ trip      ○ disabled / inert
-//   ✓ healthy   ▲ tune candidate (actionable proposal)
-//   ⚠ trip      ○ disabled / inert
+
+// Pane opener, shared by both names: the registered /reflex-health and the
+// markdown alias /reflex:health (commands/health.md — its body is the
+// no-pane fallback and only runs when no hook answers the run). Top-level
+// function declaration: the validator's static scan refuses $ on anything
+// nested.
+//
+// args: the first token may name a tune candidate class — "/reflex-health
+// fastpath:ask:git-push" opens the pane with that class's two-step disable
+// already armed (one press applies it; the confirm itself stays: proposals
+// never self-apply). Toasts can't carry actions on this build ($.ui.toast is
+// text + timeout only), so the pre-armed confirm IS the one-press apply.
+// A plain open starts clean: no stale armed confirm from an earlier session.
+async function openHealthPane($, args = '') {
+	if (!displayOn) return { text: 'reflex health: display is off (REFLEX_HEALTH=off or config health:false) — the gate is unaffected' };
+	try {
+		await $.store.set('pane', { atMs: await $.clock.now() }); // a nudge answered here stays answered
+	} catch { /* best-effort: nudge suppression is not worth breaking the open */ }
+	const cls = String(args ?? '').trim().split(/\s+/)[0] ?? '';
+	if (cls) {
+		try {
+			const snap = await read($, health);
+			const candidates = Array.isArray(snap.candidates) ? snap.candidates : [];
+			const user = await readUserConfig($, await paths($));
+			const pick = pickPreArm(cls, candidates, user);
+			if (pick.cls) {
+				await update($, health, (s) => ({ ...s, pendingDisable: pick.cls }));
+				$.ui.toast('reflex: confirm in the pane — disabling ' + pick.cls);
+			} else if (pick.reason === 'already-disabled') {
+				$.ui.toast('reflex: ' + cls + ' is already disabled');
+			} else {
+				$.ui.toast('reflex: ' + cls + ' is not a current tune candidate');
+			}
+		} catch (err) {
+			logOnce($, 'pre-arm: ' + (err?.message ?? String(err)));
+		}
+	} else {
+		try {
+			await update($, health, (s) => ({ ...s, pendingDisable: null }));
+		} catch { /* atom not written yet: nothing to clear */ }
+	}
+	try {
+		const opened = await $.ui.open({
+			id: PANE,
+			title: 'reflex health',
+			focus: true,
+			closeOnEscape: true,
+			rows: 24,
+			// Dark charcoal, not black — the pane's own default background is
+			// theme-accent (light blue in dark terminals); the operator asked
+			// for a deliberate dark surface instead. The tree draws on it.
+			backgroundColor: '#26282c',
+		});
+		return opened.isPlaced ? {} : { text: 'reflex health: ' + (opened.reason ?? 'pane not placed on this surface') };
+	} catch (err) {
+		logOnce($, 'ui.open: ' + (err?.message ?? String(err)));
+		return { text: 'reflex health: could not open the pane here' };
+	}
+}
 
 // --- registration ------------------------------------------------------------------
 
@@ -278,7 +412,7 @@ export function register(on) {
 		try {
 			if (!displayOn) return next(e);
 			const snap = await read($, health);
-			if (!snap.ready || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
+			if (!snap.ready || snap.gateOn === false || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;
 			const suffix = GLYPH.ok + ' reflex ok' + (candidates > 0 ? `, ${candidates} tune candidates` : '');
 			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
@@ -290,26 +424,12 @@ export function register(on) {
 		}
 	});
 
-	on('command.run', { command: 'reflex-health' }, async ($) => {
-		if (!displayOn) return { text: 'reflex health: display is off (REFLEX_HEALTH=off or config health:false) — the gate is unaffected' };
-		try {
-			const opened = await $.ui.open({
-				id: PANE,
-				title: 'reflex health',
-				focus: true,
-				closeOnEscape: true,
-				rows: 24,
-				// Dark charcoal, not black — the pane's own default background is
-				// theme-accent (light blue in dark terminals); the operator asked
-				// for a deliberate dark surface instead. The tree draws on it.
-				backgroundColor: '#26282c',
-			});
-			return opened.isPlaced ? {} : { text: 'reflex health: ' + (opened.reason ?? 'pane not placed on this surface') };
-		} catch (err) {
-			logOnce($, 'ui.open: ' + (err?.message ?? String(err)));
-			return { text: 'reflex health: could not open the pane here' };
-		}
-	});
+	on('command.run', { command: 'reflex-health' }, ($, e) => openHealthPane($, e?.args));
+	// The markdown alias fires with the namespaced name (how the typeahead
+	// lists plugin commands — verified live headlessly). If a build ever
+	// presents the bare name, the fallback body in health.md serves instead —
+	// never a matcher-less hook: that would see every built-in command's run.
+	on('command.run', { command: 'reflex:health' }, ($, e) => openHealthPane($, e?.args));
 
 	// Pane body: charcoal surface (set at open), breathing room (padding +
 	// spacer lines), option-B ask-classes lines (glyph + name + comma tuple),
@@ -336,7 +456,12 @@ export function register(on) {
 			const ruleWidth = Math.max(20, Math.min(60, Number(e.props.bodyColumns) || 60));
 			rows.push(Text({ dimColor: true, children: ['─'.repeat(ruleWidth)] }));
 			if (!snap.ready) {
-				rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
+				if (snap.gateOn === false) {
+					rows.push(Text({ dimColor: true, children: ['Gate inactive in ' + (snap.mode || 'this mode') + ' mode — reflex is not gating, so stats are frozen and the ambient display is suppressed.'] }));
+					rows.push(Text({ dimColor: true, children: ['This pane still shows the last known state; the log resumes when the gate acts again.'] }));
+				} else {
+					rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
+				}
 				return Box({ flexDirection: 'column', padding: 1, children: rows });
 			}
 			// Summary line: ✓ healthy form with zero trips, ⚠ trip form with

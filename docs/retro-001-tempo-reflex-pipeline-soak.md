@@ -54,12 +54,12 @@ all-time view supports the same conclusion.
 
 | occurrence | chain |
 |---|---|
-| 1 | reflex deny 2026-11-25T09:21:42.303Z (`~/code/vibekit-claude-plugins`) → tempo promote check at 2026-11-25T09:21:48.573Z with `reflex-gate` evidence merged, status escalate (**+6.3 s**) |
+| 1 | reflex deny 2026-11-25T09:21:42.303Z (this repo's checkout) → tempo promote check at 2026-11-25T09:21:48.573Z with `reflex-gate` evidence merged, status escalate (**+6.3 s**) |
 
 Exactly one full chain, and it happened inside the soak window: a refused
 command's context reached the tempo promote check six seconds later and the
 check escalated on it. The other reflex-evidence tempo line
-(2026-11-21T19:31:33.603Z, `.worktrees/tempo-reflex-evidence`) predates
+(2026-11-21T19:31:33.603Z, the dev-session worktree) predates
 go-live and was the dev-session validation. The merge machinery works
 end-to-end; the sample is n=1.
 

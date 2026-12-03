@@ -46,12 +46,14 @@ let lastStamp = null;
 let lastComputeMs = 0;
 let polling = false;
 let displayOn = true; // kill-switch verdict, decided once per session.start
-// This session's last-known permission mode, cached from the engine's hint
+// This session's permission mode, parsed per render from the engine's hint
 // line (the mode pill's text is part of it — "⏸ manual mode on · …"; the
-// hint re-renders the instant the mode toggles). A render with no pill keeps
-// the last-known value — absence is unknown, never auto (auto has its own
-// pill). null until the first pill is seen; then the box-global failstate
-// stamp is the fallback for surfaces that never render a pill.
+// hint re-renders the instant the mode toggles). A drawn line with no
+// recognized pill IS the default auto state on this build — cycling to auto
+// renders a pill-less line, so absence parses as 'auto' rather than
+// keeping a stale mode (0.5.2 stranded a bypass cache that way). null until
+// the first hint is seen; then the box-global failstate stamp is the
+// fallback for surfaces that never render the hint line.
 let renderMode = null;
 let allModesCache = false; // REFLEX_ALL_MODES verdict, refreshed by session.start + poll
 const logged = new Set();
@@ -450,16 +452,21 @@ export function register(on) {
 			if (!displayOn) return next(e);
 			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
 			if (!base) return next(e); // no line drawn: nothing to parse or append to
-			// A recognized pill caches as this session's last-known mode. A
-			// render with NO pill keeps the last-known value — absence is
-			// unknown, never auto: auto has its own pill ("⏵⏵ auto mode on"),
-			// and pill-less renders really happen (the engine keeps its last
-			// drawn row, rows trim). null until the first pill → stamp fallback.
-			const pill = modeFromLabels([base]);
-			if (pill) renderMode = pill;
-			// Instant per-session suppression once this session's mode is
-			// known; unknown falls through to the atom's stamp-derived state.
-			if (renderMode !== null && !isGateActive(renderMode, allModesCache)) return next(e);
+			// Absence of a recognized pill in the DRAWN line IS the default
+			// auto state on this build — cycling from manual through bypass to
+			// auto renders a pill-less line in auto ("manual mode on" and
+			// "bypass permissions on" both draw pills; auto draws none), and
+			// 0.5.2's keep-last-known stranded a stale bypass cache there
+			// forever (field report: suffix never returned after cycling).
+			// The guide's "absence is unknown" concern doesn't apply: a kept
+			// row keeps its TEXT, so a drawn line with an active non-auto pill
+			// still carries it and parses; only a pill-less line is truly
+			// pill-less. Known non-auto pills all parse (manual/plan/accept/
+			// don't ask/bypass); an unknown future pill would misread as auto —
+			// accepted, matched against the field evidence.
+			renderMode = modeFromLabels([base]) ?? 'auto';
+			// Instant per-session suppression: this render IS the mode state.
+			if (!isGateActive(renderMode, allModesCache)) return next(e);
 			const snap = await read($, health);
 			if (!snap.ready || snap.gateOn === false || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;

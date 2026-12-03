@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.3 (2026-12-03)
+
+- **Fixed: stale mode cache stranded the suffix.** 0.5.2 kept the
+  last-known mode when a render carried no pill — but on this build,
+  cycling from manual through bypass to auto renders a **pill-less line
+  in auto** (only non-auto modes draw pills), so the cached
+  `bypassPermissions` never cleared: the "✓ reflex ok" suffix never came
+  back and the pane froze on a stale "Gate inactive in bypassPermissions
+  mode" banner. A drawn line with no recognized pill now parses as auto
+  (the keep-last-known behavior was wrong for this build; a kept row
+  keeps its text, so an active non-auto pill still parses — only a
+  truly pill-less line is pill-less). Field-verified cycling.
+
 ## 0.5.2 (2026-12-03)
 
 - **Fixed: mode read from the wrong surface.** 0.5.1 parsed the footer's

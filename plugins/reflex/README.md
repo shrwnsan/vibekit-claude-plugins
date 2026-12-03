@@ -147,7 +147,7 @@ with every provider disabled, model-chain commands fall through to Claude
 Code's own classifier as usual.
 
 `nudgeHours` is the opt-in checkpoint cadence for pending tune candidates:
-every N hours, one toast — "N tune candidates pending — /reflex-health" —
+every N hours, one toast — "N tune candidates pending — /reflex:health" —
 while candidates stay un-actioned. Off by default (rising-edge toasts
 already announce each new candidate once). A nudge never repeats for the
 same candidate set: re-arming requires a material change, and opening the
@@ -331,7 +331,7 @@ row — a second, explicit `Yes, disable` (or `Keep`) commits it. An
 accidental click can no longer silence a pattern class; the confirm state
 lives in `$.state`, survives background recomputes (your in-flight confirm
 is not the poll's to cancel), and clears on either answer or the next pane
-open. `/reflex-health <class>` opens the pane with that class's confirm
+open. `/reflex:health <class>` opens the pane with that class's confirm
 already armed — one press on `Yes, disable` applies it; a stale or
 non-disableable name toasts the miss instead of arming.
 
@@ -362,7 +362,7 @@ writes on every Bash call; a session with neither source yet fails toward
 visible. The pane stays openable for explicit inspection in a non-gating
 mode.
 
-**The `/reflex-health` pane** (alias `/reflex:health`). Per-class stats —
+**The `/reflex:health` pane** (alias `/reflex:health`). Per-class stats —
 asks, distinct sessions, override rate, p50/p95 approval latency, token
 cost, and a DISABLED marker (already disabled in the config, or a class a
 disable entry can't express) — one comma-tuple view at every pane width

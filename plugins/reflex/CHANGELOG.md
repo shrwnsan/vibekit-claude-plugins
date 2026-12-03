@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0 (2026-12-03)
+
+- **Fixed: the hint suffix survived every non-auto mode in 0.5.2/0.5.3.**
+  In `tail` mode the live pill elements sit OUTSIDE the `hint` prop (0.5.1
+  only ever saw the pill inside the prop because its hint REWRITE
+  flattened the row into text) — so the hint parse always saw a pill-less
+  line and the suffix showed everywhere, while the pane (stamp-driven)
+  was already correct. The hint hook now suppresses from the pill when
+  the line carries one (instant, per-session) and falls back to the
+  failstate stamp when it doesn't — fresh within one gated-or-not Bash
+  call; a session that has not run any Bash yet fails toward visible.
+  Poll/pane resolution order flipped to stamp-first for the same reason.
+- **Breaking: `/reflex-health` removed — one command now:
+  `/reflex:health`.** The registered name existed only because
+  `$.command.register` names cannot hold colons; the markdown command
+  fires `command.run` under the namespaced name (verified headlessly)
+  and needs no registered twin. One typeahead entry; `/reflex:health
+  <class>` keeps the pre-armed confirm; all user-facing references
+  updated.
+
 ## 0.5.3 (2026-12-03)
 
 - **Fixed: stale mode cache stranded the suffix.** 0.5.2 kept the

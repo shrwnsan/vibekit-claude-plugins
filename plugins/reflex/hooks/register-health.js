@@ -1,5 +1,5 @@
-// reflex health-widget mod — status line, rising-edge toasts, /reflex-health
-// pane (alias /reflex:health via commands/health.md).
+// reflex health-widget mod — status line, rising-edge toasts, /reflex:health
+// pane.
 //
 // The widget READS the verdict log's stats and DRAWS. It never changes gate
 // behavior except the explicit "disable" press, which requires a second
@@ -46,14 +46,12 @@ let lastStamp = null;
 let lastComputeMs = 0;
 let polling = false;
 let displayOn = true; // kill-switch verdict, decided once per session.start
-// This session's permission mode, parsed per render from the engine's hint
-// line (the mode pill's text is part of it — "⏸ manual mode on · …"; the
-// hint re-renders the instant the mode toggles). A drawn line with no
-// recognized pill IS the default auto state on this build — cycling to auto
-// renders a pill-less line, so absence parses as 'auto' rather than
-// keeping a stale mode (0.5.2 stranded a bypass cache that way). null until
-// the first hint is seen; then the box-global failstate stamp is the
-// fallback for surfaces that never render the hint line.
+// This session's permission mode, cached when the drawn hint line carries
+// the permission pill ("⏸ manual mode on · …" — the pill re-renders the
+// instant the mode toggles). In tail mode the live pill elements usually sit
+// OUTSIDE the hint prop, so this cache only fills when the line carries the
+// pill; the failstate stamp (box-global, fresh within one gated-or-not Bash
+// call) is poll's primary source and the hint hook's pill-less fallback.
 let renderMode = null;
 let allModesCache = false; // REFLEX_ALL_MODES verdict, refreshed by session.start + poll
 const logged = new Set();
@@ -74,14 +72,15 @@ async function seen($) {
 	return { trips: Array.isArray(base.trips) ? base.trips : [], candidates: Array.isArray(base.candidates) ? base.candidates : [] };
 }
 
-// Per-session mode resolution: the hint line's mode pill wins outright (this
-// session's live mode); the box-global failstate stamp is the fallback for
-// surfaces without a hint line — and a stale one there by construction: mode
-// is per-session, the stamp is shared, and this box runs many sessions at
-// once (0.5.0 showed "✓ reflex ok" in a manual session because an auto
-// session's Bash call kept refreshing the shared stamp).
+// Mode resolution for poll and the pane: in tail mode the hint prop usually
+// carries no pill (the live pills are separate elements), so the STAMP is
+// the primary source — fresh within one gated-or-not Bash call — and the
+// hint-parse cache is the fallback for stamps that have not landed yet.
+// The stamp is box-global: on a multi-session box it can lag a mode toggle
+// by up to one tool call; the hint's own pill, when the line carries one,
+// has already updated renderMode directly.
 function resolveDisplayMode(stampMode) {
-	return renderMode ?? stampMode ?? null;
+	return stampMode ?? renderMode ?? null;
 }
 
 async function nudgeState($) {
@@ -240,7 +239,7 @@ async function poll($) {
 			const paneAt = await paneOpenAtMs($);
 			const labelsSorted = [...labels].sort();
 			if (shouldNudge({ intervalMs, nowMs, lastNudgeAtMs: nudged.atMs, nudgedFor: nudged.forLabels, lastPaneOpenAtMs: paneAt, labels: labelsSorted })) {
-				$.ui.toast('reflex: ' + labels.length + ' tune candidates pending — /reflex-health');
+				$.ui.toast('reflex: ' + labels.length + ' tune candidates pending — /reflex:health');
 				await $.store.set('nudge', { atMs: nowMs, forLabels: labelsSorted });
 			}
 		} catch (err) {
@@ -340,13 +339,12 @@ const GLYPH = { ok: '✓', candidate: '▲', trip: '⚠', disabled: '○' };
 //   ✓ healthy   ▲ tune candidate (actionable proposal)
 //   ⚠ trip      ○ disabled / inert
 
-// Pane opener, shared by both names: the registered /reflex-health and the
-// markdown alias /reflex:health (commands/health.md — its body is the
+// Pane opener for /reflex:health (commands/health.md — its body is the
 // no-pane fallback and only runs when no hook answers the run). Top-level
 // function declaration: the validator's static scan refuses $ on anything
 // nested.
 //
-// args: the first token may name a tune candidate class — "/reflex-health
+// args: the first token may name a tune candidate class — "/reflex:health
 // fastpath:ask:git-push" opens the pane with that class's two-step disable
 // already armed (one press applies it; the confirm itself stays: proposals
 // never self-apply). Toasts can't carry actions on this build ($.ui.toast is
@@ -419,15 +417,6 @@ export function register(on) {
 			logOnce($, 'display off (REFLEX_HEALTH=off or config health:false) — gate unaffected');
 			return next(e);
 		}
-		try {
-			await $.command.register({
-				name: 'reflex-health',
-				description: 'Open the reflex gate health pane (stats, tune candidates, disable buttons)',
-				immediate: true,
-			});
-		} catch (err) {
-			logOnce($, 'command.register: ' + (err?.message ?? String(err)));
-		}
 		$.clock.after(2_000, () => poll($));
 		$.clock.every(POLL_MS, () => poll($));
 		return next(e);
@@ -437,36 +426,41 @@ export function register(on) {
 	// gray family as the turn-duration text, not the warning-styled status
 	// surface. Warn-states are NOT echoed here (the status line owns them).
 	//
-	// THE PERMISSION MODE LIVES IN THIS LINE: the engine's hint includes the
-	// mode pill's text ("⏸ manual mode on · …"), so this render is both the
-	// suffix's carrier and this session's live mode source. 0.5.1 parsed the
-	// wrong component (SessionMode.modes — other footer labels like "focus",
-	// never the pill) and defaulted to 'auto', so the suffix showed in every
-	// mode. Parse the hint per render: per-session, instant on toggle, and
-	// append via `tail` — the engine keeps its own line (pills stay live) and
-	// draws the suffix dim at the end, instead of a hint rewrite replacing
-	// the line. renderMode parks in a module var (a ui.render hook may not
-	// write $.state) for poll and the pane; no hint seen yet → stamp fallback.
+	// Healthy ambient: appended to Claude Code's own hint line via the `tail`
+	// slot — the engine keeps its own line (pills stay live) and draws the
+	// suffix dim at the end. Warn-states are NOT echoed here (the status line
+	// owns them).
+	//
+	// Mode source, two shapes of the same render: when the drawn line carries
+	// the permission pill ("⏸ manual mode on · …"), parse it — per-session,
+	// instant on toggle. In `tail` mode the LIVE pill elements sit OUTSIDE the
+	// `hint` prop (0.5.1 only ever saw the pill inside the prop because its
+	// hint REWRITE flattened the row into text), so a pill-less prop falls
+	// back to the failstate stamp, fresh within one Bash call while working.
+	// Neither source yet → fail toward visible. renderMode parks in a module
+	// var (a ui.render hook may not write $.state) for poll and the pane.
 	on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
 		try {
 			if (!displayOn) return next(e);
 			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
 			if (!base) return next(e); // no line drawn: nothing to parse or append to
-			// Absence of a recognized pill in the DRAWN line IS the default
-			// auto state on this build — cycling from manual through bypass to
-			// auto renders a pill-less line in auto ("manual mode on" and
-			// "bypass permissions on" both draw pills; auto draws none), and
-			// 0.5.2's keep-last-known stranded a stale bypass cache there
-			// forever (field report: suffix never returned after cycling).
-			// The guide's "absence is unknown" concern doesn't apply: a kept
-			// row keeps its TEXT, so a drawn line with an active non-auto pill
-			// still carries it and parses; only a pill-less line is truly
-			// pill-less. Known non-auto pills all parse (manual/plan/accept/
-			// don't ask/bypass); an unknown future pill would misread as auto —
-			// accepted, matched against the field evidence.
-			renderMode = modeFromLabels([base]) ?? 'auto';
-			// Instant per-session suppression: this render IS the mode state.
-			if (!isGateActive(renderMode, allModesCache)) return next(e);
+			const pill = modeFromLabels([base]);
+			if (pill) renderMode = pill;
+			if (pill) {
+				// Instant per-session suppression: this render carries the pill.
+				if (!isGateActive(pill, allModesCache)) return next(e);
+			} else {
+				// Pill-less prop (live pills are separate elements in tail
+				// mode): the stamp is the mode signal here — fresh within one
+				// gated-or-not Bash call; a session that has not run any Bash
+				// yet fails toward visible until it does.
+				let stampMode = null;
+				try {
+					const st = JSON.parse(await $.fs.read((await paths($)).state));
+					stampMode = typeof st?.mode === 'string' && st.mode ? st.mode : null;
+				} catch { /* absent stamp: fail toward visible */ }
+				if (stampMode && !isGateActive(stampMode, allModesCache)) return next(e);
+			}
 			const snap = await read($, health);
 			if (!snap.ready || snap.gateOn === false || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;
@@ -478,11 +472,12 @@ export function register(on) {
 		}
 	});
 
-	on('command.run', { command: 'reflex-health' }, ($, e) => openHealthPane($, e?.args));
-	// The markdown alias fires with the namespaced name (how the typeahead
-	// lists plugin commands — verified live headlessly). If a build ever
-	// presents the bare name, the fallback body in health.md serves instead —
-	// never a matcher-less hook: that would see every built-in command's run.
+	// The one health command: /reflex:health (commands/health.md). It fires
+	// command.run under the namespaced name — verified live headlessly — and
+	// its markdown body is the no-pane fallback. The older registered
+	// /reflex-health is gone (0.6.0 consolidation: one entry in the
+	// typeahead); never a matcher-less hook: that would see every built-in
+	// command's run.
 	on('command.run', { command: 'reflex:health' }, ($, e) => openHealthPane($, e?.args));
 
 	// Pane body: charcoal surface (set at open), breathing room (padding +

@@ -16,6 +16,7 @@ import {
 	shouldNudge,
 	pickPreArm,
 	isGateActive,
+	modeFromLabels,
 	classDisablePlan,
 	mergeDisableConfig,
 	formatClassCompact,
@@ -316,4 +317,25 @@ test("isGateActive: allModes extends to everything except bypass, mirroring the 
 	// parity with the gate's `gated` line: an absent mode under allModes falls
 	// through as it does there — undefined !== "bypassPermissions"
 	assert.equal(isGateActive(undefined, true), true);
+});
+
+// -- modeFromLabels (footer pill → mode vocabulary) --------------------------------
+
+test("modeFromLabels: maps the real footer pills to gate vocabulary", () => {
+	assert.equal(modeFromLabels(["manual mode on"]), "default");
+	assert.equal(modeFromLabels(["⏸ plan mode on"]), "plan");
+	assert.equal(modeFromLabels(["⏵⏵ accept edits on"]), "acceptEdits");
+	assert.equal(modeFromLabels(["bypass permissions on"]), "bypassPermissions");
+	assert.equal(modeFromLabels(["dontAsk mode on"]), "dontAsk");
+	assert.equal(modeFromLabels(["dont-ask mode on"]), "dontAsk");
+	assert.equal(modeFromLabels(["auto mode on"]), "auto");
+});
+test("modeFromLabels: finds the permission pill among unrelated labels", () => {
+	assert.equal(modeFromLabels(["focus", "memory paused", "manual mode on"]), "default");
+	assert.equal(modeFromLabels(["PR #195", "✓ something else"]), null);
+});
+test("modeFromLabels: no permission pill means the default state — auto", () => {
+	assert.equal(modeFromLabels([]), null);
+	assert.equal(modeFromLabels(["focus"]), null);
+	assert.equal(modeFromLabels(undefined), null);
 });

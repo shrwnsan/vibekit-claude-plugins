@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.1 (2026-12-03)
+
+- **Fixed: mode-aware display on a multi-session box.** 0.5.0 read the
+  permission mode from a box-global failstate stamp — but mode is
+  per-session, and with several sessions open, any auto-mode session's
+  Bash call kept refreshing the shared stamp, so a manual-mode session
+  kept showing "✓ reflex ok". The widget now reads its own session's mode
+  live from the footer's mode pill (`SessionMode` render — instant on
+  toggle, no poll lag, never crosses sessions); the stamp remains only as
+  the fallback for surfaces without a footer (mobile, headless), written
+  by the gate on every gated-or-not Bash call as before.
+- Removed the 0.5.0 `UserPromptSubmit` `--observe-mode` hook: this build's
+  prompt input carries no `permission_mode`, so the hook wrote nothing and
+  cost a process spawn per prompt. The gate ignores unknown argv flags, so
+  stale registrations stay silent under version drift.
+- Suite **48 mod-logic tests** (+3 footer-pill parser) and 4 mode-stamp
+  tests; README mode-aware section updated.
+
 ## 0.5.0 (2026-11-30)
 
 - **Verdict log rotation** (gate-side): the log rotates at 3 MiB — the live

@@ -1,9 +1,9 @@
 ---
-description: Reflex gate health — alias of /reflex-health; a quick report when the pane can't open
+description: Reflex gate health — alias of /reflex:health; a quick report when the pane can't open
 ---
 
 Quick reflex gate health check. The interactive pane (stats, tune
-candidates, two-press disable buttons) is `/reflex-health`; this command is
+candidates, two-press disable buttons) is `/reflex:health`; this command is
 its namespaced alias — when the health widget's hook can intercept the run,
 it opens that pane directly and nothing below runs.
 
@@ -18,7 +18,7 @@ Present the output in this order:
    states — note them once, don't warn about them.
 2. The tune report: total asks, deny-overridden count, the per-class table,
    and any candidates. Candidates are proposals only — nothing applies
-   without the user; disabling lives in the `/reflex-health` pane (two
+   without the user; disabling lives in the `/reflex:health` pane (two
    presses) or `/reflex:tune`.
 
 The output is paste-safe by construction: counts, generic pattern labels,

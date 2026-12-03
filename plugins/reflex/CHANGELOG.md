@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.2 (2026-12-03)
+
+- **Fixed: mode read from the wrong surface.** 0.5.1 parsed the footer's
+  `SessionMode.modes` for the permission pill — but that array holds other
+  footer labels ("focus", "memory paused"), never the pill. The parse
+  found nothing, defaulted to 'auto', and the "✓ reflex ok" suffix showed
+  in every mode. The permission pill's text lives in the engine's hint
+  line itself ("⏸ manual mode on · …"): the widget now parses that line
+  per render — still per-session and instant on toggle — and defaults to
+  auto only when no pill is present, which is the footer's default state.
+- The suffix now rides the hint line's `tail` slot instead of rewriting
+  `hint`: the engine keeps its own line (live pills intact) and draws the
+  suffix dim at the end.
+- Suite **49 mod-logic tests** (+1 real hint-line parse case).
+
 ## 0.5.1 (2026-12-03)
 
 - **Fixed: mode-aware display on a multi-session box.** 0.5.0 read the

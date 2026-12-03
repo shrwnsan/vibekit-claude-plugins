@@ -18,6 +18,15 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+function childEnv(env) {
+	// Test isolation: strip inherited REFLEX_* knobs (see gate-log-rotation).
+	const clean = {};
+	for (const [k, v] of Object.entries(process.env)) {
+		if (!k.startsWith("REFLEX_")) clean[k] = v;
+	}
+	return { ...clean, ...env };
+}
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STATUS = join(HERE, "..", "..", "..", "plugins", "reflex", "scripts", "reflex-status.mjs");
 
@@ -64,7 +73,7 @@ function runStatus(logText, { env = {}, failstate, pinHome = false, priorText = 
 		const child = spawn(process.execPath, [STATUS, ...(
 			env.__args ?? []
 		)], {
-			env: { ...process.env, REFLEX_LOG: logPath, REFLEX_STATE_FILE: statePath, ...(pinHome ? { HOME: tmp } : {}), ...env, __args: undefined },
+			env: childEnv({ REFLEX_LOG: logPath, REFLEX_STATE_FILE: statePath, ...(pinHome ? { HOME: tmp } : {}), ...env, __args: undefined }),
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		let out = "", err = "";
@@ -122,7 +131,7 @@ test("loose log perms are flagged", async () => {
 	chmodSync(logPath, 0o644);
 	const r = await new Promise((resolve) => {
 		const child = spawn(process.execPath, [STATUS], {
-			env: { ...process.env, REFLEX_LOG: logPath, REFLEX_STATE_FILE: join(tmp, "s.json") },
+			env: childEnv({ REFLEX_LOG: logPath, REFLEX_STATE_FILE: join(tmp, "s.json") }),
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		let out = "";

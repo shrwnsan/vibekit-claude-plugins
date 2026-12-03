@@ -328,6 +328,7 @@ test("modeFromLabels: maps the real footer pills to gate vocabulary", () => {
 	assert.equal(modeFromLabels(["bypass permissions on"]), "bypassPermissions");
 	assert.equal(modeFromLabels(["dontAsk mode on"]), "dontAsk");
 	assert.equal(modeFromLabels(["dont-ask mode on"]), "dontAsk");
+	assert.equal(modeFromLabels(["⏵⏵ don't ask on"]), "dontAsk"); // the documented pill wording
 	assert.equal(modeFromLabels(["auto mode on"]), "auto");
 });
 test("modeFromLabels: finds the permission pill among unrelated labels", () => {

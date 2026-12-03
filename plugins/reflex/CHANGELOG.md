@@ -8,12 +8,20 @@
   found nothing, defaulted to 'auto', and the "✓ reflex ok" suffix showed
   in every mode. The permission pill's text lives in the engine's hint
   line itself ("⏸ manual mode on · …"): the widget now parses that line
-  per render — still per-session and instant on toggle — and defaults to
-  auto only when no pill is present, which is the footer's default state.
+  per render — still per-session and instant on toggle.
+- **Absence is unknown, never auto**: auto has its own documented pill
+  ("⏵⏵ auto mode on"), and pill-less renders happen (the engine keeps its
+  last drawn row; rows trim). A recognized pill caches as the session's
+  last-known mode; a pill-less render keeps it; no pill ever → the
+  failstate stamp fallback → fail toward visible. The dontAsk branch now
+  matches the documented "don't ask" wording (apostrophe-tolerant).
 - The suffix now rides the hint line's `tail` slot instead of rewriting
   `hint`: the engine keeps its own line (live pills intact) and draws the
   suffix dim at the end.
-- Suite **49 mod-logic tests** (+1 real hint-line parse case).
+- Suite **49 mod-logic tests** (+2 real hint-line and don't-ask parse
+  cases) — and the eval spawn helpers now strip inherited `REFLEX_*`
+  env vars, which had silently rewired threshold tests on boxes that
+  export them (found live: `REFLEX_THRESHOLD_DENY=0.90`).
 
 ## 0.5.1 (2026-12-03)
 

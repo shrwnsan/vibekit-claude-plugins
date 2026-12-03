@@ -328,11 +328,19 @@ test("modeFromLabels: maps the real footer pills to gate vocabulary", () => {
 	assert.equal(modeFromLabels(["bypass permissions on"]), "bypassPermissions");
 	assert.equal(modeFromLabels(["dontAsk mode on"]), "dontAsk");
 	assert.equal(modeFromLabels(["dont-ask mode on"]), "dontAsk");
+	assert.equal(modeFromLabels(["⏵⏵ don't ask on"]), "dontAsk"); // the documented pill wording
 	assert.equal(modeFromLabels(["auto mode on"]), "auto");
 });
 test("modeFromLabels: finds the permission pill among unrelated labels", () => {
 	assert.equal(modeFromLabels(["focus", "memory paused", "manual mode on"]), "default");
 	assert.equal(modeFromLabels(["PR #195", "✓ something else"]), null);
+});
+test("modeFromLabels: parses the real engine hint line (pill + other content)", () => {
+	// the actual field line from 0.5.1's bug report: pill + a PR label in one string
+	assert.equal(modeFromLabels(["⏸ manual mode on · PR #195"]), "default");
+	assert.equal(modeFromLabels(["⏸ plan mode on · PR #195"]), "plan");
+	assert.equal(modeFromLabels(["⏵⏵ accept edits on · task 42"]), "acceptEdits");
+	assert.equal(modeFromLabels(["PR #195"]), null); // no pill → default auto state
 });
 test("modeFromLabels: no permission pill means the default state — auto", () => {
 	assert.equal(modeFromLabels([]), null);

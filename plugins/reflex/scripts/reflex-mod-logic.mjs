@@ -183,7 +183,8 @@ export function modeFromLabels(labels) {
 	const list = Array.isArray(labels) ? labels.map((l) => String(l ?? "")) : [];
 	for (const l of list) {
 		if (/bypass/i.test(l)) return "bypassPermissions";
-		if (/dont.?ask/i.test(l)) return "dontAsk";
+		// the documented pill is "don't ask" — apostrophe-tolerant on purpose
+		if (/don.?t[\s-]*ask/i.test(l)) return "dontAsk";
 		if (/plan/i.test(l)) return "plan";
 		if (/accept/i.test(l)) return "acceptEdits";
 		if (/manual/i.test(l)) return "default";

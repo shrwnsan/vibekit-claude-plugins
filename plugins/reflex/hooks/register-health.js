@@ -46,11 +46,12 @@ let lastStamp = null;
 let lastComputeMs = 0;
 let polling = false;
 let displayOn = true; // kill-switch verdict, decided once per session.start
-// This session's permission mode, read live off the footer's SessionMode
-// render (per-session, updates the instant the mode toggles). null until a
-// footer is first seen; a seen footer with no permission pill IS the default
-// auto state, so the hook writes 'auto' rather than leaving null. The
-// box-global failstate stamp is only the fallback for footer-less surfaces.
+// This session's last-known permission mode, cached from the engine's hint
+// line (the mode pill's text is part of it — "⏸ manual mode on · …"; the
+// hint re-renders the instant the mode toggles). A render with no pill keeps
+// the last-known value — absence is unknown, never auto (auto has its own
+// pill). null until the first pill is seen; then the box-global failstate
+// stamp is the fallback for surfaces that never render a pill.
 let renderMode = null;
 let allModesCache = false; // REFLEX_ALL_MODES verdict, refreshed by session.start + poll
 const logged = new Set();
@@ -71,12 +72,12 @@ async function seen($) {
 	return { trips: Array.isArray(base.trips) ? base.trips : [], candidates: Array.isArray(base.candidates) ? base.candidates : [] };
 }
 
-// Per-session mode resolution: the footer pill wins outright (this session's
-// live mode); the box-global failstate stamp is the fallback for surfaces
-// without a footer — and a stale one there by construction: mode is
-// per-session, the stamp is shared, and this box runs many sessions at once
-// (0.5.0 showed "✓ reflex ok" in a manual session because an auto session's
-// Bash call kept refreshing the shared stamp). The footer render is the fix.
+// Per-session mode resolution: the hint line's mode pill wins outright (this
+// session's live mode); the box-global failstate stamp is the fallback for
+// surfaces without a hint line — and a stale one there by construction: mode
+// is per-session, the stamp is shared, and this box runs many sessions at
+// once (0.5.0 showed "✓ reflex ok" in a manual session because an auto
+// session's Bash call kept refreshing the shared stamp).
 function resolveDisplayMode(stampMode) {
 	return renderMode ?? stampMode ?? null;
 }
@@ -430,40 +431,40 @@ export function register(on) {
 		return next(e);
 	});
 
-	// The footer's mode pill is this session's live permission mode — the one
-	// thing 0.5.0's box-global stamp could never tell (mode is per-session;
-	// any auto session's Bash call masked a manual session's stamp). A seen
-	// footer with no permission pill IS the default auto state, so write
-	// 'auto' rather than null (null means "no footer seen yet" and falls back
-	// to the stamp). Read-only: a ui.render hook may not write $.state, so
-	// the label parks in a module var that the hint hook, the pane, and poll
-	// read — the hint suppresses instantly on a mode toggle, no poll lag.
-	on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
-		try {
-			const labels = Array.isArray(e.props?.modes) ? e.props.modes : [];
-			renderMode = modeFromLabels(labels) ?? 'auto';
-		} catch (err) {
-			logOnce($, 'session-mode render: ' + (err?.message ?? String(err)));
-		}
-		return next(e);
-	});
-
 	// Healthy ambient: appended to Claude Code's own hint line — the same dim
 	// gray family as the turn-duration text, not the warning-styled status
 	// surface. Warn-states are NOT echoed here (the status line owns them).
+	//
+	// THE PERMISSION MODE LIVES IN THIS LINE: the engine's hint includes the
+	// mode pill's text ("⏸ manual mode on · …"), so this render is both the
+	// suffix's carrier and this session's live mode source. 0.5.1 parsed the
+	// wrong component (SessionMode.modes — other footer labels like "focus",
+	// never the pill) and defaulted to 'auto', so the suffix showed in every
+	// mode. Parse the hint per render: per-session, instant on toggle, and
+	// append via `tail` — the engine keeps its own line (pills stay live) and
+	// draws the suffix dim at the end, instead of a hint rewrite replacing
+	// the line. renderMode parks in a module var (a ui.render hook may not
+	// write $.state) for poll and the pane; no hint seen yet → stamp fallback.
 	on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
 		try {
 			if (!displayOn) return next(e);
-			// Instant per-session suppression: a seen footer pill beats the
-			// atom, which can lag one poll tick behind a mode flip.
+			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
+			if (!base) return next(e); // no line drawn: nothing to parse or append to
+			// A recognized pill caches as this session's last-known mode. A
+			// render with NO pill keeps the last-known value — absence is
+			// unknown, never auto: auto has its own pill ("⏵⏵ auto mode on"),
+			// and pill-less renders really happen (the engine keeps its last
+			// drawn row, rows trim). null until the first pill → stamp fallback.
+			const pill = modeFromLabels([base]);
+			if (pill) renderMode = pill;
+			// Instant per-session suppression once this session's mode is
+			// known; unknown falls through to the atom's stamp-derived state.
 			if (renderMode !== null && !isGateActive(renderMode, allModesCache)) return next(e);
 			const snap = await read($, health);
 			if (!snap.ready || snap.gateOn === false || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;
 			const suffix = GLYPH.ok + ' reflex ok' + (candidates > 0 ? `, ${candidates} tune candidates` : '');
-			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
-			if (!base) return next(e); // never invent a hint line where none shows
-			return next({ ...e, props: { ...e.props, hint: `${base}  ·  ${suffix}` } });
+			return next({ ...e, props: { ...e.props, tail: suffix } });
 		} catch (err) {
 			logOnce($, 'hint render: ' + (err?.message ?? String(err)));
 			return next(e);

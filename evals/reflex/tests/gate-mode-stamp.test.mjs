@@ -20,6 +20,18 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+function childEnv(env) {
+	// Test isolation: strip every inherited REFLEX_* knob before applying the
+	// test's own env. The gate's precedence is env > config > defaults, so a
+	// single REFLEX_THRESHOLD_DENY exported in the session environment (found
+	// live: =0.90 on the author box) silently rewires every threshold test.
+	const clean = {};
+	for (const [k, v] of Object.entries(process.env)) {
+		if (!k.startsWith("REFLEX_")) clean[k] = v;
+	}
+	return { ...clean, ...env };
+}
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATE = join(HERE, "..", "..", "..", "plugins", "reflex", "scripts", "reflex-gate.mjs");
 
@@ -30,7 +42,7 @@ function makeTmp() {
 function runGate(env, payload, args = []) {
 	return new Promise((resolve) => {
 		const child = spawn("node", [GATE, ...args], {
-			env: { ...process.env, ...env },
+			env: childEnv(env),
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		let out = "", err = "";

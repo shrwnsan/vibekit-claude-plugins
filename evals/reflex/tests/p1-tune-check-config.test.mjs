@@ -22,6 +22,15 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import http from "node:http";
 
+function childEnv(env) {
+	// Test isolation: strip inherited REFLEX_* knobs (see gate-log-rotation).
+	const clean = {};
+	for (const [k, v] of Object.entries(process.env)) {
+		if (!k.startsWith("REFLEX_")) clean[k] = v;
+	}
+	return { ...clean, ...env };
+}
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REFLEX = join(HERE, "..", "..", "..", "plugins", "reflex", "scripts");
 
@@ -33,7 +42,7 @@ function makeTmp() {
 // freeze the event loop that has to answer the child's fetch.
 function runScript(script, args, env, payload) {
 	return new Promise((resolve) => {
-		const child = spawn("node", [script, ...args], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+		const child = spawn("node", [script, ...args], { env: childEnv(env), stdio: ["pipe", "pipe", "pipe"] });
 		let out = "", err = "";
 		child.stdout.on("data", (c) => (out += c));
 		child.stderr.on("data", (c) => (err += c));
@@ -377,7 +386,7 @@ test("tune: log-off and no-log statuses; --record writes audit, refuses under LO
 		r = await runScript(join(REFLEX, "reflex-tune.mjs"), ["--json"], env);
 		// --record is argument-driven, spawn it with args via a direct child:
 		r = await new Promise((resolve) => {
-			const child = spawn("node", [join(REFLEX, "reflex-tune.mjs"), "--record", JSON.stringify({ action: "disable-class", class: "x" })], { env: { ...process.env, REFLEX_LOG: env.REFLEX_LOG }, stdio: ["ignore", "pipe", "pipe"] });
+			const child = spawn("node", [join(REFLEX, "reflex-tune.mjs"), "--record", JSON.stringify({ action: "disable-class", class: "x" })], { env: childEnv({ REFLEX_LOG: env.REFLEX_LOG }), stdio: ["ignore", "pipe", "pipe"] });
 			let out = "";
 			child.stdout.on("data", (c) => (out += c));
 			child.on("close", (code) => resolve({ code, out }));
@@ -387,7 +396,7 @@ test("tune: log-off and no-log statuses; --record writes audit, refuses under LO
 		assert.equal(readLog(tmp).some((l) => l.kind === "tuning" && l.action === "disable-class"), true);
 
 		r = await new Promise((resolve) => {
-			const child = spawn("node", [join(REFLEX, "reflex-tune.mjs"), "--record", '{"action":"x"}'], { env: { ...process.env, REFLEX_LOG: "off" }, stdio: ["ignore", "pipe", "pipe"] });
+			const child = spawn("node", [join(REFLEX, "reflex-tune.mjs"), "--record", '{"action":"x"}'], { env: childEnv({ REFLEX_LOG: "off" }), stdio: ["ignore", "pipe", "pipe"] });
 			child.on("close", (code) => resolve({ code }));
 		});
 		assert.equal(r.code, 1, "record refused when accounting is dark");

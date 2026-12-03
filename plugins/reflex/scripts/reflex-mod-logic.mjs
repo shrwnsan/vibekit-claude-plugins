@@ -17,6 +17,7 @@
  *                lastPaneOpenAtMs, labels}) → bool   (nudge cadence gate)
  *   pickPreArm(cls, candidates, user) → { cls } | { reason } (pre-armed confirm)
  *   isGateActive(mode, allModes) → bool            (mode-aware display gate)
+ *   modeFromLabels(labels) → string | null         (footer pill → mode vocabulary)
  *   mergeDisabledClass(rawText, label) → { text?, added?, error? } (config write)
  *
  * Privacy mirrors the rest of reflex: labels, counts, rates — never
@@ -167,6 +168,28 @@ export function pickPreArm(cls, candidates, user = {}) {
 export function isGateActive(mode, allModes = false) {
 	const m = String(mode ?? "");
 	return m === "auto" || (allModes === true && m !== "bypassPermissions");
+}
+
+// -- Permission-mode label parser (SessionMode render) -----------------------------
+// The footer's dim mode labels mix the permission pill with unrelated modes
+// ("focus", "memory paused"). Scan only for permission-flavored labels and map
+// to the gate's mode vocabulary; no permission pill at all means the default
+// state — auto — which is how the footer behaves when nothing is toggled.
+// 0.5.0's global failstate stamp could not work on a multi-session box (mode
+// is per-session; any auto session's Bash call masked a manual session's);
+// the footer render is per-session and updates the moment the mode toggles.
+
+export function modeFromLabels(labels) {
+	const list = Array.isArray(labels) ? labels.map((l) => String(l ?? "")) : [];
+	for (const l of list) {
+		if (/bypass/i.test(l)) return "bypassPermissions";
+		if (/dont.?ask/i.test(l)) return "dontAsk";
+		if (/plan/i.test(l)) return "plan";
+		if (/accept/i.test(l)) return "acceptEdits";
+		if (/manual/i.test(l)) return "default";
+		if (/auto mode/i.test(l)) return "auto";
+	}
+	return null;
 }
 
 // -- Config mutation -------------------------------------------------------------------

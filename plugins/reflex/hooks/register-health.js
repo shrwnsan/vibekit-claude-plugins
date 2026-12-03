@@ -46,6 +46,13 @@ let lastStamp = null;
 let lastComputeMs = 0;
 let polling = false;
 let displayOn = true; // kill-switch verdict, decided once per session.start
+// This session's permission mode, read live off the footer's SessionMode
+// render (per-session, updates the instant the mode toggles). null until a
+// footer is first seen; a seen footer with no permission pill IS the default
+// auto state, so the hook writes 'auto' rather than leaving null. The
+// box-global failstate stamp is only the fallback for footer-less surfaces.
+let renderMode = null;
+let allModesCache = false; // REFLEX_ALL_MODES verdict, refreshed by session.start + poll
 const logged = new Set();
 
 // Static analysis: `$` passes only to top-level `function` declarations, and
@@ -62,6 +69,16 @@ async function seen($) {
 	const s = await $.store.get('seen');
 	const base = typeof s === 'object' && s !== null ? s : {};
 	return { trips: Array.isArray(base.trips) ? base.trips : [], candidates: Array.isArray(base.candidates) ? base.candidates : [] };
+}
+
+// Per-session mode resolution: the footer pill wins outright (this session's
+// live mode); the box-global failstate stamp is the fallback for surfaces
+// without a footer — and a stale one there by construction: mode is
+// per-session, the stamp is shared, and this box runs many sessions at once
+// (0.5.0 showed "✓ reflex ok" in a manual session because an auto session's
+// Bash call kept refreshing the shared stamp). The footer render is the fix.
+function resolveDisplayMode(stampMode) {
+	return renderMode ?? stampMode ?? null;
 }
 
 async function nudgeState($) {
@@ -128,16 +145,21 @@ async function poll($) {
 	polling = true;
 	try {
 		const p = await paths($);
-		// Mode stamp (the gate's --observe-mode UserPromptSubmit hook writes it
-		// on every prompt, on change): the ambient surfaces follow the gate's
-		// own invariant — no gating in this mode, no health display. Read on
-		// EVERY tick: the stamp can change while the log stands still.
-		let mode = null;
+		// Mode, per-session first: the footer pill (renderMode) is this
+		// session's live permission mode; the failstate stamp is the fallback
+		// for footer-less surfaces. Read the stamp on EVERY tick — it can
+		// change while the log stands still. The ambient surfaces follow the
+		// gate's own invariant: no gating in this mode, no health display.
+		let stampMode = null;
 		try {
 			const st = JSON.parse(await $.fs.read(p.state));
-			mode = typeof st?.mode === 'string' && st.mode ? st.mode : null;
+			stampMode = typeof st?.mode === 'string' && st.mode ? st.mode : null;
 		} catch { /* absent/unreadable: pre-stamp install — fail toward visible */ }
-		const gateOn = isGateActive(mode, (await $.env.get('REFLEX_ALL_MODES')) === '1');
+		try {
+			allModesCache = (await $.env.get('REFLEX_ALL_MODES')) === '1';
+		} catch { /* env read failed: default scope */ }
+		const mode = resolveDisplayMode(stampMode);
+		const gateOn = isGateActive(mode, allModesCache);
 		if (!gateOn) {
 			// Inactive: clear the warn line, park the atom (the hint hook reads
 			// gateOn off the snapshot and stays silent), and reset the
@@ -245,7 +267,7 @@ async function poll($) {
 
 // Module-level gate for the poll's recompute decision (pure, from logic's
 // rule): size/mtime change, first run, or aged past the quiet-box floor.
-import { parseTuneJson, parseCheckOutput, shouldNudge, pickPreArm, isGateActive } from '../scripts/reflex-mod-logic.mjs';
+import { parseTuneJson, parseCheckOutput, shouldNudge, pickPreArm, isGateActive, modeFromLabels } from '../scripts/reflex-mod-logic.mjs';
 function shouldRecomputeNow(prevStamp, stamp, ageMs) {
 	return Boolean(stamp == null || prevStamp == null || stamp.size !== prevStamp.size || stamp.mtimeMs !== prevStamp.mtimeMs) ||
 		(Number.isFinite(ageMs) && ageMs >= RECOMPUTE_MIN_MS);
@@ -386,6 +408,9 @@ export function register(on) {
 			displayOn = true; // fail toward visible; the gate is unaffected anyway
 			logOnce($, 'kill-switch read: ' + (err?.message ?? String(err)));
 		}
+		try {
+			allModesCache = (await $.env.get('REFLEX_ALL_MODES')) === '1';
+		} catch { /* env read failed: default scope */ }
 		if (!displayOn) {
 			try { $.ui.status(undefined); } catch { /* nothing to clear */ }
 			logOnce($, 'display off (REFLEX_HEALTH=off or config health:false) — gate unaffected');
@@ -405,12 +430,33 @@ export function register(on) {
 		return next(e);
 	});
 
+	// The footer's mode pill is this session's live permission mode — the one
+	// thing 0.5.0's box-global stamp could never tell (mode is per-session;
+	// any auto session's Bash call masked a manual session's stamp). A seen
+	// footer with no permission pill IS the default auto state, so write
+	// 'auto' rather than null (null means "no footer seen yet" and falls back
+	// to the stamp). Read-only: a ui.render hook may not write $.state, so
+	// the label parks in a module var that the hint hook, the pane, and poll
+	// read — the hint suppresses instantly on a mode toggle, no poll lag.
+	on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
+		try {
+			const labels = Array.isArray(e.props?.modes) ? e.props.modes : [];
+			renderMode = modeFromLabels(labels) ?? 'auto';
+		} catch (err) {
+			logOnce($, 'session-mode render: ' + (err?.message ?? String(err)));
+		}
+		return next(e);
+	});
+
 	// Healthy ambient: appended to Claude Code's own hint line — the same dim
 	// gray family as the turn-duration text, not the warning-styled status
 	// surface. Warn-states are NOT echoed here (the status line owns them).
 	on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
 		try {
 			if (!displayOn) return next(e);
+			// Instant per-session suppression: a seen footer pill beats the
+			// atom, which can lag one poll tick behind a mode flip.
+			if (renderMode !== null && !isGateActive(renderMode, allModesCache)) return next(e);
 			const snap = await read($, health);
 			if (!snap.ready || snap.gateOn === false || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;
@@ -455,9 +501,14 @@ export function register(on) {
 			];
 			const ruleWidth = Math.max(20, Math.min(60, Number(e.props.bodyColumns) || 60));
 			rows.push(Text({ dimColor: true, children: ['─'.repeat(ruleWidth)] }));
+			// Banner choice uses the same instant source as the hint: a seen
+			// footer pill decides, the atom's stamp-derived state is fallback.
+			const gateOff = renderMode !== null
+				? !isGateActive(renderMode, allModesCache)
+				: snap.gateOn === false;
 			if (!snap.ready) {
-				if (snap.gateOn === false) {
-					rows.push(Text({ dimColor: true, children: ['Gate inactive in ' + (snap.mode || 'this mode') + ' mode — reflex is not gating, so stats are frozen and the ambient display is suppressed.'] }));
+				if (gateOff) {
+					rows.push(Text({ dimColor: true, children: ['Gate inactive in ' + (renderMode || snap.mode || 'this mode') + ' mode — reflex is not gating, so stats are frozen and the ambient display is suppressed.'] }));
 					rows.push(Text({ dimColor: true, children: ['This pane still shows the last known state; the log resumes when the gate acts again.'] }));
 				} else {
 					rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));

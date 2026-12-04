@@ -431,41 +431,36 @@ export function register(on) {
 	// suffix dim at the end. Warn-states are NOT echoed here (the status line
 	// owns them).
 	//
-	// Mode source, two shapes of the same render: when the drawn line carries
-	// the permission pill ("⏸ manual mode on · …"), parse it — per-session,
-	// instant on toggle. In `tail` mode the LIVE pill elements sit OUTSIDE the
-	// `hint` prop (0.5.1 only ever saw the pill inside the prop because its
-	// hint REWRITE flattened the row into text), so a pill-less prop falls
-	// back to the failstate stamp, fresh within one Bash call while working.
-	// Neither source yet → fail toward visible. renderMode parks in a module
-	// var (a ui.render hook may not write $.state) for poll and the pane.
+	// Mode source, pinned to the mechanism the field proved: a hint REWRITE
+	// flattens the whole drawn row — pill included — into the `hint` prop
+	// (0.5.1's field paste: base was "⏸ manual mode on · PR #195"), while
+	// `tail` mode keeps the pills as live elements OUTSIDE the prop, so a
+	// parse there always saw a pill-less line and 0.6.0's stamp fallback
+	// resurfaced the box-global stamp ('auto' from any concurrent auto
+	// session on a 17-session box). So: rewrite the hint, parse the pill
+	// from it, suppress on a recognized non-auto pill, show otherwise —
+	// THIS build draws no pill in auto, so pill-less = auto here. The box-
+	// global stamp stays out of the hint path entirely; it remains the
+	// fallback for poll and the pane, whose staleness on a mixed-mode box
+	// only affects the banner. Cost of the rewrite, accepted since 0.4.x:
+	// the engine's live pills flatten to text for that row. renderMode
+	// parks in a module var (a ui.render hook may not write $.state) for
+	// poll and the pane.
 	on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
 		try {
 			if (!displayOn) return next(e);
 			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
 			if (!base) return next(e); // no line drawn: nothing to parse or append to
-			const pill = modeFromLabels([base]);
-			if (pill) renderMode = pill;
-			if (pill) {
-				// Instant per-session suppression: this render carries the pill.
-				if (!isGateActive(pill, allModesCache)) return next(e);
-			} else {
-				// Pill-less prop (live pills are separate elements in tail
-				// mode): the stamp is the mode signal here — fresh within one
-				// gated-or-not Bash call; a session that has not run any Bash
-				// yet fails toward visible until it does.
-				let stampMode = null;
-				try {
-					const st = JSON.parse(await $.fs.read((await paths($)).state));
-					stampMode = typeof st?.mode === 'string' && st.mode ? st.mode : null;
-				} catch { /* absent stamp: fail toward visible */ }
-				if (stampMode && !isGateActive(stampMode, allModesCache)) return next(e);
-			}
+			renderMode = modeFromLabels([base]);
+			// Recognized non-auto pill → suppress instantly (per-session).
+			// No pill or an auto pill → show (this build's auto is pill-less;
+			// "⏵⏵ auto mode on" parses 'auto' → active → show as well).
+			if (renderMode !== null && renderMode !== 'auto' && !isGateActive(renderMode, allModesCache)) return next(e);
 			const snap = await read($, health);
 			if (!snap.ready || snap.gateOn === false || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;
 			const suffix = GLYPH.ok + ' reflex ok' + (candidates > 0 ? `, ${candidates} tune candidates` : '');
-			return next({ ...e, props: { ...e.props, tail: suffix } });
+			return next({ ...e, props: { ...e.props, hint: `${base}  ·  ${suffix}` } });
 		} catch (err) {
 			logOnce($, 'hint render: ' + (err?.message ?? String(err)));
 			return next(e);

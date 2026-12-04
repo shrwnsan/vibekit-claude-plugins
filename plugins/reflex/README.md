@@ -351,16 +351,15 @@ repeat, and an open of the pane (any session) answers the nudge —
 the widget's ambient surfaces follow the same invariant: when the current
 mode isn't a gating one — default, plan, acceptEdits, dontAsk, or bypass —
 the "✓ reflex ok" hint, the warning status line, toasts, and nudges all go
-quiet, and the pane shows a frozen-state banner instead of live stats. The
-widget reads the mode from the engine's own hint line — the mode pill's
-text ("⏸ manual mode on") is part of it — per-session and instant, so
-suppression lands the moment you toggle and never crosses sessions on a
-multi-session box. The suffix itself rides the hint's `tail` slot, leaving
-the engine's line (and its live pills) untouched. On surfaces without a
-hint line (mobile, headless) it falls back to a failstate stamp the gate
-writes on every Bash call; a session with neither source yet fails toward
-visible. The pane stays openable for explicit inspection in a non-gating
-mode.
+quiet, and the pane shows a frozen-state banner instead of live stats.
+The widget reads the mode from the engine's hint line itself: appending
+the suffix REWRITES the line, which flattens the drawn row — mode pill
+included — into the text it sees, per-session and instant, so
+suppression lands the moment you toggle and never crosses sessions. The
+rewrite is why the mode parse works; the poll/pane fallback uses a
+failstate stamp the gate writes on every Bash call. This build draws no
+mode pill in auto, which the parser treats as the auto state. The pane
+stays openable for explicit inspection in a non-gating mode.
 
 **The `/reflex:health` pane** (alias `/reflex:health`). Per-class stats —
 asks, distinct sessions, override rate, p50/p95 approval latency, token

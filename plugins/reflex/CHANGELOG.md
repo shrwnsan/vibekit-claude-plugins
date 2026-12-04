@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1 (2026-12-04)
+
+- **Fixed: the hint suffix is back to a per-session, instant mode
+  source.** 0.6.0's stamp fallback for the hint re-introduced the
+  box-global problem on multi-session boxes — the stamp reads 'auto'
+  from whichever concurrent auto session last ran Bash, so the suffix
+  showed in every mode again. The hint append went back to REWRITING
+  the line (0.5.1's mechanism), which is field-proven to flatten the
+  drawn row — mode pill included — into the prop the widget parses:
+  recognized non-auto pill → suppressed instantly; no pill or an auto
+  pill → shown (this build draws no pill in auto). The box-global stamp
+  is out of the hint path entirely; it remains the poll/pane fallback.
+  Cost, accepted since 0.4.x: the engine's live pills flatten to text
+  on that row.
+- Suite unchanged; the fix is in the render hook, which no offline test
+  executes — verified by the operator cycling modes (the only harness
+  that runs `ui.render`).
+
 ## 0.6.0 (2026-12-03)
 
 - **Fixed: the hint suffix survived every non-auto mode in 0.5.2/0.5.3.**

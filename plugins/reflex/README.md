@@ -286,23 +286,27 @@ nowhere is theater.
 
 Ships in this plugin as a mod: `hooks/register-health.js`, registered via
 the `modules` key in `hooks/hooks.json` next to the gate's `PreToolUse`
-entry. Observability only — the widget reads the verdict log's stats and
-draws; it never gates. The gate stays the out-of-process `PreToolUse` hook,
-untouched, so a broken widget is a broken dashboard, never a broken
-boundary: any poll/render/press error is logged once and swallowed.
+entry and the mode stamps (`UserPromptSubmit`, `SessionStart` — see
+"mode-aware" below). Observability only — the widget reads the verdict log's
+stats and draws; it never gates. The gate stays the out-of-process
+`PreToolUse` hook, untouched, so a broken widget is a broken dashboard,
+never a broken boundary: any poll/render/press error is logged once and
+swallowed.
 
-**The ambient line.** Two layers. Healthy appends `reflex ok[, N tune
-candidates]` to Claude Code's own hint line under the prompt — the same dim
-gray as the turn-duration text. Warn-states (trips, `REFLEX_LOG=off`, no
+**The ambient line.** Two layers. Healthy adds `✓ reflex ok[, N tune
+candidates]` at the end of Claude Code's own hint line under the prompt, in
+the line's `tail` slot — the engine keeps its own line (the mode pill stays
+live) and draws the tail in the same dim gray as the turn-duration text.
+The slot is shared with other hooks, so the widget only ever removes a tail
+it wrote itself. Warn-states (trips, `REFLEX_LOG=off`, no
 log) use the warning-styled status line via `$.ui.status`, drawn on the
 terminal's own background — the widget deliberately does not use the
 band strip above the prompt, whose engine styling ignores the terminal
 theme (a light band in a dark terminal). Healthy clears the line entirely
 (silence is the healthy look — the status surface is warning-styled by the
 engine, which is correct only when something is wrong); it appears for
-trips, `REFLEX_LOG=off`, or a missing log. A first poll fires shortly
-after session start A
-poll fires shortly after session start and then every ~60 s, stat-gated:
+trips, `REFLEX_LOG=off`, or a missing log. A poll fires shortly after
+session start and then every ~60 s, stat-gated:
 it stats the log and re-runs the stats children only when the log's
 size/mtime changed, with a 10-minute floor so a quiet box still re-checks
 trips (the children are the same two sidecars the CLI already ships —
@@ -347,19 +351,36 @@ repeat, and an open of the pane (any session) answers the nudge —
 `REFLEX_NUDGE_HOURS` overrides per session.
 
 **The display is mode-aware.** The gate acts only in auto mode (or, with
-`REFLEX_ALL_MODES=1`, ask/deny everywhere except bypassPermissions), and
-the widget's ambient surfaces follow the same invariant: when the current
+`REFLEX_ALL_MODES=1`, everywhere except bypassPermissions), and the
+widget's ambient surfaces follow the same invariant: when this session's
 mode isn't a gating one — default, plan, acceptEdits, dontAsk, or bypass —
 the "✓ reflex ok" hint, the warning status line, toasts, and nudges all go
-quiet, and the pane shows a frozen-state banner instead of live stats.
-The widget reads the mode from the engine's hint line itself: appending
-the suffix REWRITES the line, which flattens the drawn row — mode pill
-included — into the text it sees, per-session and instant, so
-suppression lands the moment you toggle and never crosses sessions. The
-rewrite is why the mode parse works; the poll/pane fallback uses a
-failstate stamp the gate writes on every Bash call. This build draws no
-mode pill in auto, which the parser treats as the auto state. The pane
-stays openable for explicit inspection in a non-gating mode.
+quiet, and the pane shows a banner instead of live stats. Permission mode
+is per-session and a mod cannot read it in-process, so the widget tracks
+it from two per-session sources:
+
+- **A ledger.** The gate stamps this session's mode on every Bash call it
+  reads (any mode — it exits before reading stdin when disabled or out of
+  providers) and the `UserPromptSubmit` hook stamps it at every prompt, into
+  `~/.local/share/reflex/session-modes/<session id>.json` (0600, one file
+  per session, beside `failstate.json`; relocated by `REFLEX_STATE_FILE`).
+  The widget reads only its own session's entry — a concurrent session can
+  no longer mask it, as the old box-global stamp let one do. A session id
+  outlives a process, so the `SessionStart` hook marks the entry *unseen*
+  when a new process takes the session over (a resume keeps the id but
+  starts in its launch mode).
+- **The toggle render.** When the mode is toggled, the engine hands the hint
+  hook the *previous* mode's pill for one render. That names the mode just
+  left, which makes leaving a gating mode instant and certain.
+
+The rule: show the suffix only when this session's mode is positively known
+to be a gating one. Three consequences to know, all by design — a fresh or
+resumed session shows nothing until its first prompt or Bash call; a session
+just toggled *into* a gating mode stays quiet until its next prompt or Bash
+call confirms it; and a mode changed by some path other than the toggle is
+learned the same way, at the next prompt or Bash call. Leaving a gating mode
+by toggle hides it at once. The pane stays openable for explicit inspection
+in a non-gating mode.
 
 **The `/reflex:health` pane** (alias `/reflex:health`). Per-class stats —
 asks, distinct sessions, override rate, p50/p95 approval latency, token

@@ -41,9 +41,15 @@
 //          is the PREVIOUS mode's pill text, the second is pill-less — in
 //          every mode (field-captured). A leading pill therefore means "just
 //          left that mode": leaving auto hides at once, certain.
-// Everything else waits for a stamp; UNKNOWN DISPLAYS AS HIDDEN — a health
-// display for a gate that is not gating is the bug, a missing one until the
-// next prompt is not.
+// Everything else waits for a stamp; UNKNOWN DISPLAYS AS HIDDEN on the
+// AMBIENT surfaces — a health display for a gate that is not gating is the
+// bug, a missing one until the next prompt is not.
+// The PANE is explicit inspection and reads looser (`paneView`, logic
+// module): only a mode known to be non-gating shows the banner; an
+// unconfirmed one still gets the shared log's stats, under a note — and
+// opening the pane is what asks for them (openHealthPane). The health
+// command is answered in-process: a typed /reflex:health is neither a prompt
+// nor a Bash call (measured), so it can never confirm the mode itself.
 import { atom, read, update } from 'claude-code';
 import { computeBandLine, diffTrips, mergeDisableConfig, classDisablePlan, formatClassCompact } from '../scripts/reflex-mod-logic.mjs';
 
@@ -70,6 +76,14 @@ let displayOn = true; // kill-switch verdict, decided once per session.start
 let tracker = initialModeTracker();
 let pollQueued = false; // one queued re-sync per verdict move (see syncAfterModeMove)
 let pollAgain = false; // a poll was asked for while one ran: run once more when it ends
+// The pane asked for its stats in this module instance. While the mode is
+// unconfirmed, only that makes the poll compute (see poll): a session that
+// never opens the pane costs nothing extra.
+let paneAsked = false;
+// Whether the snapshot on hand was published under a gating verdict. False
+// after a park or an unconfirmed compute: the next poll under 'show'
+// recomputes at once, so the surfaces held back until then speak now.
+let lastPublishGated = true;
 let allModesCache = false; // REFLEX_ALL_MODES verdict, refreshed by session.start + poll
 const logged = new Set();
 
@@ -203,6 +217,40 @@ async function displayEnabled($) {
 	}
 }
 
+// The AMBIENT announcements of one poll — for a session whose gate is gating
+// only. poll decides that; an unconfirmed session gets the snapshot and no
+// word (see the pane rule at the top of this file).
+async function announce($, trips, labels, nowMs) {
+	// Rising edges only, against what we have already announced. The seen
+	// set lives in $.store: shared across sessions, survives reloads —
+	// a state another session announced is not new to this one.
+	const prev = await seen($);
+	const { newTrips } = diffTrips(prev.trips, trips);
+	for (const t of newTrips) $.ui.toast('reflex: trip — ' + t);
+	for (const l of labels) {
+		if (!prev.candidates.includes(l)) $.ui.toast('reflex: new tune candidate — ' + l);
+	}
+	await $.store.set('seen', { trips, candidates: labels });
+
+	// Opt-in nudge checkpoint: one toast per cadence interval while
+	// un-actioned candidates stay pending — suppressed by a pane open
+	// since the last nudge, re-armed only by a material change in the
+	// candidate set. State lives in $.store: cross-session, so a nudge
+	// in one session arms the cadence everywhere (research-001 decision 6).
+	try {
+		const intervalMs = await nudgeIntervalMs($);
+		const nudged = await nudgeState($);
+		const paneAt = await paneOpenAtMs($);
+		const labelsSorted = [...labels].sort();
+		if (shouldNudge({ intervalMs, nowMs, lastNudgeAtMs: nudged.atMs, nudgedFor: nudged.forLabels, lastPaneOpenAtMs: paneAt, labels: labelsSorted })) {
+			$.ui.toast('reflex: ' + labels.length + ' tune candidates pending — /reflex:health');
+			await $.store.set('nudge', { atMs: nowMs, forLabels: labelsSorted });
+		}
+	} catch (err) {
+		logOnce($, 'nudge: ' + (err?.message ?? String(err)));
+	}
+}
+
 // --- the poll: stat-gate, then recompute stats + trips ----------------------
 
 async function poll($) {
@@ -227,21 +275,33 @@ async function poll($) {
 		try {
 			await loadModeStamp($);
 		} catch { /* ledger unreadable: keep the last verdict */ }
-		// The ambient surfaces follow the gate's own invariant: no gating in
-		// this mode, no health display. Unknown counts as not gating.
+		// The AMBIENT surfaces (status line, toasts, nudges; the hint suffix
+		// follows the tracker on its own) keep the gate's own invariant: no
+		// gating in this mode, no health display — and an unconfirmed mode
+		// counts as not gating. The pane is explicit inspection and reads
+		// looser (`paneView`): once opened, an unconfirmed mode still gets the
+		// shared log's stats, flagged for the pane only.
 		const gateOn = tracker.verdict === 'show';
 		const mode = tracker.mode;
 		if (!gateOn) {
-			// Inactive or unconfirmed: clear the warn line, park the atom (no
-			// stats, toasts or nudges for a gate that is not gating — the hint
-			// hook already follows the tracker on its own), and reset the
-			// recompute gate so a confirmed gating mode recomputes at once
-			// instead of waiting out the quiet-box floor.
-			await update($, health, (s) => ({ ...s, ready: false, gateOn: false, mode, pendingDisable: s.pendingDisable ?? null }));
 			try { $.ui.status(undefined); } catch { /* best-effort */ }
+			// Known non-gating, or unconfirmed with nobody asking for the pane:
+			// park the atom (no stats, toasts or nudges for a gate that is not
+			// gating) and reset the recompute gate, so a confirmed gating mode
+			// recomputes at once instead of waiting out the quiet-box floor.
+			if (tracker.verdict !== 'unknown' || !paneAsked) {
+				await update($, health, (s) => ({ ...s, ready: false, gateOn: false, mode, pendingDisable: s.pendingDisable ?? null }));
+				lastStamp = null;
+				lastComputeMs = 0;
+				lastPublishGated = false;
+				return;
+			}
+		} else if (!lastPublishGated) {
+			// Out of 'nothing announced' (parked, or computed for the pane
+			// only): recompute at once, so what was held back speaks now — an
+			// unchanged log and the quiet-box floor do not apply.
 			lastStamp = null;
 			lastComputeMs = 0;
-			return;
 		}
 		// Stat only — never $.fs.read the JSONL (4 MiB cap; the log outgrows it).
 		let stamp = null;
@@ -256,8 +316,9 @@ async function poll($) {
 		lastComputeMs = nowMs;
 
 		if (stamp === null) {
-			await update($, health, () => ({ ...INITIAL, gateOn: true, mode }));
-			$.ui.status('no verdicts yet');
+			await update($, health, () => ({ ...INITIAL, gateOn, mode }));
+			lastPublishGated = gateOn;
+			if (gateOn) $.ui.status('no verdicts yet');
 			return;
 		}
 
@@ -287,40 +348,18 @@ async function poll($) {
 		const candidates = Array.isArray(stats?.candidates) ? stats.candidates : [];
 		const labels = candidates.map((c) => String(c?.class ?? '')).filter(Boolean);
 
-		// Rising edges only, against what we have already announced. The seen
-		// set lives in $.store: shared across sessions, survives reloads —
-		// a state another session announced is not new to this one.
-		const prev = await seen($);
-		const { newTrips } = diffTrips(prev.trips, trips);
-		for (const t of newTrips) $.ui.toast('reflex: trip — ' + t);
-		for (const l of labels) {
-			if (!prev.candidates.includes(l)) $.ui.toast('reflex: new tune candidate — ' + l);
-		}
-		await $.store.set('seen', { trips, candidates: labels });
-
-		// Opt-in nudge checkpoint: one toast per cadence interval while
-		// un-actioned candidates stay pending — suppressed by a pane open
-		// since the last nudge, re-armed only by a material change in the
-		// candidate set. State lives in $.store: cross-session, so a nudge
-		// in one session arms the cadence everywhere (research-001 decision 6).
-		try {
-			const intervalMs = await nudgeIntervalMs($);
-			const nudged = await nudgeState($);
-			const paneAt = await paneOpenAtMs($);
-			const labelsSorted = [...labels].sort();
-			if (shouldNudge({ intervalMs, nowMs, lastNudgeAtMs: nudged.atMs, nudgedFor: nudged.forLabels, lastPaneOpenAtMs: paneAt, labels: labelsSorted })) {
-				$.ui.toast('reflex: ' + labels.length + ' tune candidates pending — /reflex:health');
-				await $.store.set('nudge', { atMs: nowMs, forLabels: labelsSorted });
-			}
-		} catch (err) {
-			logOnce($, 'nudge: ' + (err?.message ?? String(err)));
-		}
+		// AMBIENT: announcements belong to a session whose gate is gating. An
+		// unconfirmed one gets the snapshot (the pane asked for it) and nothing
+		// else — a trip it can see is still a gating session's to announce.
+		if (gateOn) await announce($, trips, labels, nowMs);
 
 		// pendingDisable is preserved, not reset: an in-flight two-step
 		// confirm is the operator's action — a background recompute must not
 		// cancel it. Stale armed confirms are cleared on the next pane open
 		// (openHealthPane), not on a timer.
-		await update($, health, (s) => ({ ...s, ready: true, stats, trips, infos, candidates, pendingDisable: s.pendingDisable ?? null, atMs: nowMs, gateOn: true, mode }));
+		await update($, health, (s) => ({ ...s, ready: true, stats, trips, infos, candidates, pendingDisable: s.pendingDisable ?? null, atMs: nowMs, gateOn, mode }));
+		lastPublishGated = gateOn;
+		if (!gateOn) return; // computed for the pane only: no status line
 		// Surface routing: the warning-styled status line (⚠ + yellow, engine
 		// fixed) carries ONLY warn-states — trips, LOG=off, no log. Healthy
 		// clears it and lives in the dim PromptHint suffix instead (see the
@@ -356,7 +395,7 @@ function requestRedraw($) {
 
 // Module-level gate for the poll's recompute decision (pure, from logic's
 // rule): size/mtime change, first run, or aged past the quiet-box floor.
-import { parseTuneJson, parseCheckOutput, shouldNudge, pickPreArm, parseHintPill, initialModeTracker, reduceModeTracker, ledgerDirFor, sessionModePath, parseSessionMode, hintProps } from '../scripts/reflex-mod-logic.mjs';
+import { parseTuneJson, parseCheckOutput, shouldNudge, pickPreArm, parseHintPill, initialModeTracker, reduceModeTracker, ledgerDirFor, sessionModePath, parseSessionMode, hintProps, paneView } from '../scripts/reflex-mod-logic.mjs';
 function shouldRecomputeNow(prevStamp, stamp, ageMs) {
 	return Boolean(stamp == null || prevStamp == null || stamp.size !== prevStamp.size || stamp.mtimeMs !== prevStamp.mtimeMs) ||
 		(Number.isFinite(ageMs) && ageMs >= RECOMPUTE_MIN_MS);
@@ -465,6 +504,22 @@ async function openHealthPane($, args = '') {
 			await update($, health, (s) => ({ ...s, pendingDisable: null }));
 		} catch { /* atom not written yet: nothing to clear */ }
 	}
+	// The pane asked: from here on an unconfirmed mode computes the shared
+	// log's stats for it (see poll). And explicit inspection re-syncs at once
+	// instead of waiting for the next tick, up to 60 s away: read this
+	// session's stamp (the one small file — never a poll on this path) and
+	// queue the poll when the verdict moved or the pane has no snapshot yet.
+	// Without this the first pane opened in a session sat on "not yet
+	// confirmed" until some prompt or Bash call happened to run — and this
+	// command is neither: the engine answers it in-process, so it fires no
+	// classic hook (measured in a live session).
+	paneAsked = true;
+	try {
+		const before = tracker.verdict;
+		await loadModeStamp($);
+		const snap = await read($, health);
+		if (tracker.verdict !== before || !snap.ready) syncAfterModeMove($);
+	} catch { /* the open still happens; the next tick fills the pane */ }
 	try {
 		const opened = await $.ui.open({
 			id: PANE,
@@ -603,22 +658,33 @@ export function register(on) {
 			];
 			const ruleWidth = Math.max(20, Math.min(60, Number(e.props.bodyColumns) || 60));
 			rows.push(Text({ dimColor: true, children: ['─'.repeat(ruleWidth)] }));
-			// Banner from the same tracker the hint uses: a mode not yet
-			// confirmed for this session reads differently from a known
-			// non-gating one.
-			if (!snap.ready) {
-				if (tracker.verdict === 'unknown') {
-					rows.push(Text({ dimColor: true, children: ['Mode not yet confirmed for this session — ' + gatingScope() + ', so the ambient display stays hidden until a prompt or Bash call reports the mode.'] }));
-				} else if (tracker.verdict !== 'show') {
-					// After a toggle the mode's NAME is not known yet (only that
-					// the gate is off) — say so instead of naming one.
-					const where = tracker.mode ? `in ${tracker.mode} mode` : 'in the current mode';
-					rows.push(Text({ dimColor: true, children: [`Gate inactive ${where} — reflex is not gating, so stats are frozen and the ambient display is suppressed.`] }));
-					rows.push(Text({ dimColor: true, children: ['This pane still shows the last known state; the log resumes when the gate acts again.'] }));
-				} else {
-					rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
-				}
+			// What the pane shows comes from the same tracker the hint uses —
+			// read live, not off the snapshot's flag: a toggle hides on its
+			// very render, before the queued poll has parked the snapshot.
+			// Under the pane's own, looser rule: see paneView (logic module).
+			const view = paneView({ ready: snap.ready, verdict: tracker.verdict });
+			if (view === 'nodata' && !paneAsked) {
+				// A pane that outlived its module (a reload with the pane open)
+				// asks for its stats again — once: a render never waits on a
+				// poll, it queues one (syncAfterModeMove).
+				paneAsked = true;
+				syncAfterModeMove($);
+			}
+			if (view === 'inactive') {
+				// After a toggle the mode's NAME is not known yet (only that
+				// the gate is off) — say so instead of naming one.
+				const where = tracker.mode ? `in ${tracker.mode} mode` : 'in the current mode';
+				rows.push(Text({ dimColor: true, children: [`Gate inactive ${where} — reflex is not gating, so stats are frozen and the ambient display is suppressed.`] }));
+				rows.push(Text({ dimColor: true, children: ['Stats return once a prompt or Bash call confirms a gating mode.'] }));
 				return Box({ flexDirection: 'column', padding: 1, children: rows });
+			}
+			if (view === 'nodata') {
+				rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));
+				return Box({ flexDirection: 'column', padding: 1, children: rows });
+			}
+			if (view === 'unconfirmed') {
+				rows.push(Text({ dimColor: true, children: ['Mode not yet confirmed for this session — ' + gatingScope() + ', so the ambient display stays hidden until a prompt or Bash call reports the mode.'] }));
+				rows.push(Text({ dimColor: true, children: ["What follows is the shared log's, not this session's: the gate has not reported from here yet."] }));
 			}
 			// Summary line: ✓ healthy form with zero trips, ⚠ trip form with
 			// active trips (trips: real list, never an empty stand-in — a ✓

@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.6.3 (2026-12-07)
+
+- **Fixed: `/reflex:health` showed only "Mode not yet confirmed for this
+  session" in an auto-mode session** until some prompt or Bash call
+  happened to run — which, right after updating to 0.6.2 and reloading the
+  plugins, was every session. The pane could not confirm the mode itself:
+  the engine answers the command in-process, so a typed `/reflex:health`
+  fires no classic hook and is neither a prompt nor a Bash call (measured
+  in a live session).
+- **The pane now fills while the mode is unconfirmed.** It is explicit
+  inspection, so it reads looser than the ambient surfaces: a mode known
+  to be non-gating still gets the "Gate inactive" banner, but an
+  unconfirmed one gets the shared log's stats under a note. The hint
+  suffix, status line, toasts and nudges keep the old rule — nothing is
+  shown for a session that may not be gating. A trip seen while
+  unconfirmed is not announced or marked seen by that session; it is
+  announced the moment the session's mode is confirmed to be a gating one.
+- **Opening the pane re-syncs at once** instead of waiting for the next
+  60 s tick: it reads the session's stamp and queues the poll when the
+  verdict moved or the pane has no snapshot yet. A pane left open across a
+  plugin reload asks for its stats again, once.
+- No extra cost where the pane is never opened: an unconfirmed session
+  computes the stats only after it has opened the pane.
+- The "Gate inactive" banner's second line no longer claims the pane still
+  shows the last known state — it has shown none since 0.5.0.
+- Verified end to end, read from the raw terminal bytes, in disposable
+  sessions: a fresh auto session whose first action is `/reflex:health`
+  (stats under the note within a second), a default-mode session's first
+  open (the same, unconfirmed), a session toggled out of auto (the banner),
+  and after one turn, then again after `/reload-plugins` (live, no note).
+
 ## 0.6.2 (2026-12-07)
 
 - **Fixed: the "✓ reflex ok" hint no longer shows in non-gating modes** —

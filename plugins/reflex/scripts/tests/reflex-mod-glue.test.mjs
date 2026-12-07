@@ -211,6 +211,9 @@ async function paneRows(h, $) {
 	return rows;
 }
 
+// the health command, as the engine runs it for a typed /reflex:health
+const openPane = (h, $, args = "") => h.hookFor("command.run", { command: "reflex:health" })($, { args }, engine);
+
 // bring a runtime up with its hooks and put the tracker in a stamped state
 async function bootWith(mode, { env = {}, log = true, dt = 0 } = {}) {
 	const hooks = await loadHooks();
@@ -329,7 +332,7 @@ test("a tombstone — a new process has the session — returns the tracker to u
 	await turnStart(hooks, $);
 	assert.equal(tailOf(await render(hooks, $)), null, "a resumed session's earlier stamp no longer shows");
 	await fireTimers(rt);
-	assert.equal(health($).ready, false);
+	assert.equal(health($).ready, false, "unconfirmed, and nobody has asked for the pane: parked");
 	// and no entry at all keeps the last verdict (a pruned entry must not flicker)
 	rt.ledger = null;
 	await tick(rt);
@@ -380,22 +383,31 @@ test("a verdict move made inside a poll asks for the redraw itself (a reload's f
 });
 
 test("the pane names the state: unseen, inactive after a toggle, inactive by stamp", async () => {
-	// unseen (under REFLEX_ALL_MODES, for the scope wording)
+	// unseen, under REFLEX_ALL_MODES (for the scope wording): one line before the
+	// pane's first poll, then the shared log's stats under the note
 	{
 		const hooks = await loadHooks();
-		const { $ } = makeRuntime({ env: { REFLEX_ALL_MODES: "1" } });
+		const { $, rt } = makeRuntime({ env: { REFLEX_ALL_MODES: "1" } });
 		await sessionStart(hooks, $);
+		await openPane(hooks, $);
+		const before = await paneRows(hooks, $);
+		assert.ok(before.includes("No data yet — the first poll lands within a minute."), before.join(" | "));
+		assert.ok(!before.some((r) => /not yet confirmed|Gate inactive/.test(r)), "before the first poll no verdict is claimed: " + before.join(" | "));
+		await fireTimers(rt);
 		const rows = await paneRows(hooks, $);
 		assert.ok(
 			rows.includes("Mode not yet confirmed for this session — reflex gates in every mode except bypass, so the ambient display stays hidden until a prompt or Bash call reports the mode."),
 			rows.join(" | "),
 		);
+		assert.ok(rows.some((r) => r.startsWith("Trips")), "the stats are there under the note: " + rows.join(" | "));
 	}
 	// unseen, default scope
 	{
 		const hooks = await loadHooks();
-		const { $ } = makeRuntime();
+		const { $, rt } = makeRuntime();
 		await sessionStart(hooks, $);
+		await openPane(hooks, $);
+		await fireTimers(rt);
 		const rows = await paneRows(hooks, $);
 		assert.ok(rows.some((r) => /not yet confirmed .* reflex gates in auto mode only/.test(r)), rows.join(" | "));
 	}
@@ -476,4 +488,142 @@ test("the display kill switch passes every row through untouched and starts no p
 	// the gate is unaffected: the pane command says the display is off
 	const out = await hooks.hookFor("command.run", { command: "reflex:health" })($, { args: "" }, engine);
 	assert.match(JSON.stringify(out), /display is off/);
+});
+
+// -- an unconfirmed mode: the pane fills, the ambient surfaces wait ------------------
+
+test("an unconfirmed mode still fills the pane once it is opened: the shared log's stats, and none of the ambient surfaces", async () => {
+	const hooks = await loadHooks();
+	const { $, rt } = makeRuntime();
+	rt.check.stdout = "TRIP: providers unreachable\n";
+	await sessionStart(hooks, $);
+	await fireTimers(rt); // the first poll: nothing is stamped and nobody has asked for the pane
+	assert.equal(count(rt, "process.run"), 0, "unconfirmed and unasked: nothing is computed");
+	await openPane(hooks, $);
+	assert.equal(resyncs(rt), 1, "the open queues the poll that fills the pane");
+	await fireTimers(rt);
+	assert.ok(count(rt, "process.run") >= 2, "the stats children ran");
+	assert.equal(health($).ready, true, "the pane has a snapshot");
+	assert.equal(health($).gateOn, false, "flagged: not this session's gate");
+	assert.deepEqual(health($).trips, ["providers unreachable"]);
+	// the ambient surfaces keep their own rule — nothing is shown for a session that may not be gating
+	assert.equal(tailOf(await render(hooks, $)), null, "the suffix follows the tracker, not the snapshot");
+	assert.equal(count(rt, "toast"), 0, "no trip toast from a session that may not be gating");
+	assert.equal(rt.store?.seen, undefined, "and nothing marked seen — a gating session still announces it");
+	assert.equal(rt.calls.filter((c) => c[0] === "status" && c[1] !== null).length, 0, "no status line");
+	// the pane: the note, then the stats
+	const rows = await paneRows(hooks, $);
+	assert.ok(rows.some((r) => /not yet confirmed .* reflex gates in auto mode only/.test(r)), rows.join(" | "));
+	assert.ok(rows.some((r) => /providers unreachable/.test(r)), rows.join(" | "));
+	// an open pane stays fresh: a changed log is recomputed on the next tick, still unannounced
+	rt.calls.length = 0;
+	rt.bumpLog();
+	await tick(rt);
+	assert.ok(count(rt, "process.run") >= 2, "the tick recomputed");
+	assert.equal(count(rt, "toast"), 0, "and still announced nothing");
+});
+
+test("confirmed into a gating mode: the pane drops its note and the surfaces it held back announce at once", async () => {
+	const hooks = await loadHooks();
+	const { $, rt } = makeRuntime();
+	rt.check.stdout = "TRIP: providers unreachable\n";
+	await sessionStart(hooks, $);
+	await openPane(hooks, $);
+	await fireTimers(rt); // unconfirmed: computed for the pane, nothing announced
+	rt.ledger = { mode: "auto", ts: Date.now() };
+	rt.calls.length = 0;
+	await turnStart(hooks, $); // reads the stamp: unknown → show
+	assert.equal(resyncs(rt), 1);
+	await fireTimers(rt);
+	assert.ok(count(rt, "process.run") >= 2, "a move into a gating mode recomputes at once — the quiet-box floor does not apply");
+	assert.ok(rt.calls.some((c) => c[0] === "toast" && /trip — providers unreachable/.test(c[1])), "the trip is announced now: " + JSON.stringify(rt.calls.filter((c) => c[0] === "toast")));
+	assert.deepEqual(rt.store?.seen?.trips, ["providers unreachable"], "and marked seen by the session that announced it");
+	assert.ok(rt.calls.some((c) => c[0] === "status" && c[1] !== null), "the warn line is up");
+	assert.equal(tailOf(await render(hooks, $)), null, "a trip keeps the healthy suffix off");
+	const rows = await paneRows(hooks, $);
+	assert.ok(!rows.some((r) => /not yet confirmed/.test(r)), rows.join(" | "));
+	assert.ok(rows.some((r) => /providers unreachable/.test(r)), rows.join(" | "));
+});
+
+test("a known non-gating mode still parks the snapshot: the pane shows the banner, whatever it held before", async () => {
+	const { hooks, $, rt } = await bootWith("auto");
+	assert.ok((await paneRows(hooks, $)).some((r) => r.startsWith("Trips")), "live first");
+	// toggled out of auto: the tracker hides on that very render; the pane follows it
+	// before the queued poll has parked the snapshot
+	await render(hooks, $, { hint: "auto mode on (shift+tab to cycle)" });
+	const rows = await paneRows(hooks, $);
+	assert.ok(rows.includes("Gate inactive in the current mode — reflex is not gating, so stats are frozen and the ambient display is suppressed."), rows.join(" | "));
+	assert.ok(!rows.some((r) => r.startsWith("Trips")), "no stats under the banner: " + rows.join(" | "));
+	await fireTimers(rt);
+	assert.equal(health($).ready, false);
+});
+
+test("opening the pane re-syncs at once instead of waiting for the next tick", async () => {
+	// Nothing stamped yet — the state of every session right after an update and
+	// a plugin reload: the command is answered in-process, so it is itself
+	// neither a prompt nor a Bash call (measured in a live session).
+	{
+		const hooks = await loadHooks();
+		const { $, rt } = makeRuntime();
+		await sessionStart(hooks, $);
+		await openPane(hooks, $);
+		assert.equal(resyncs(rt), 1, "a poll is queued for the pane");
+		await fireTimers(rt);
+		assert.equal(health($).ready, true, "the pane has stats");
+		assert.ok(rt.calls.some((c) => c[0] === "invalidate" && c[1] === "ui.render"), "and asked for a redraw");
+		const rows = await paneRows(hooks, $);
+		assert.ok(rows.some((r) => /not yet confirmed/.test(r)) && rows.some((r) => r.startsWith("Trips")), rows.join(" | "));
+		assert.equal(tailOf(await render(hooks, $)), null, "the ambient rule is unchanged");
+	}
+	// A stamp exists but this module instance has not read it yet (right after a
+	// reload): the open reads it, so the pane opens on the confirmed state
+	{
+		const hooks = await loadHooks();
+		const { $, rt } = makeRuntime();
+		await sessionStart(hooks, $);
+		rt.ledger = { mode: "auto", ts: Date.now() };
+		await openPane(hooks, $);
+		assert.equal(ledgerReads(rt), 1, "the open read the ledger");
+		assert.equal(resyncs(rt), 1);
+		await fireTimers(rt);
+		const rows = await paneRows(hooks, $);
+		assert.ok(!rows.some((r) => /not yet confirmed|No data yet/.test(r)), rows.join(" | "));
+		assert.equal(tailOf(await render(hooks, $)), "✓ reflex ok");
+	}
+	// Nothing new to learn and a snapshot on hand: the open queues nothing
+	{
+		const { hooks, $, rt } = await bootWith("auto");
+		await openPane(hooks, $);
+		assert.equal(resyncs(rt), 0, "no poll queued");
+	}
+	// A failed read never keeps the pane from opening
+	{
+		const hooks = await loadHooks();
+		const { $, rt } = makeRuntime();
+		await sessionStart(hooks, $);
+		$.session.id = async () => { throw new Error("session id unavailable"); };
+		const out = await openPane(hooks, $);
+		assert.equal(JSON.stringify(out), JSON.stringify({ text: "reflex health: no surface" }), "the open went ahead");
+	}
+});
+
+test("a pane that outlived its module (a reload with the pane open) asks for its stats again — once", async () => {
+	// A reload re-instantiates the module: its variables start over, so nobody
+	// in the new instance has asked for the pane, and a tick parks the
+	// snapshot the pane still shows.
+	const hooks = await loadHooks();
+	const { $, rt } = makeRuntime(); // nothing stamped for this session yet — the state right after an update
+	await sessionStart(hooks, $);
+	await tick(rt);
+	assert.equal(health($).ready, false, "parked: unconfirmed and unasked");
+	let rows = await paneRows(hooks, $);
+	assert.ok(rows.includes("No data yet — the first poll lands within a minute."), rows.join(" | "));
+	assert.equal(resyncs(rt), 1, "the pane's render queued one poll — a render never waits on one");
+	await fireTimers(rt);
+	assert.equal(health($).ready, true, "refilled");
+	assert.equal(health($).gateOn, false, "unconfirmed: for the pane only");
+	rows = await paneRows(hooks, $);
+	assert.ok(rows.some((r) => /not yet confirmed/.test(r)) && rows.some((r) => r.startsWith("Trips")), "the stats are back, under the note: " + rows.join(" | "));
+	assert.equal(resyncs(rt), 0, "asked already: the next render queues nothing (no render/poll loop)");
+	assert.equal(tailOf(await render(hooks, $)), null, "the ambient rule is unchanged");
 });

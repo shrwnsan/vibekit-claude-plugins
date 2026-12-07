@@ -238,6 +238,7 @@ Per-plugin change detail stays in each plugin's `CHANGELOG.md`; plugin bumps rid
 - v0.2.0: `/reflex:status` command + `scripts/reflex-status.mjs` reader (health, windowed metrics, outcome tallies, version-drift detection — running gate inferred from verdict field shape); `transcript_path` now home-abbreviated too (last username-carrying field; correlator expands `~`, basename fallback covers older absolute lines; `command` stays verbatim for replay); status output is paste-safe — labels/counts only, never command text
 - v0.5.0: verdict log rotates at 3 MiB (one prior generation kept); `/reflex:health` pane; opt-in nudge checkpoint; the widget's display follows the gate's mode scope
 - v0.6.0–0.6.2: one health command, `/reflex:health` (`/reflex-health` removed). The mode-aware display is per-session: the gate and a `UserPromptSubmit` hook stamp `<state dir>/session-modes/<session id>.json` (a `SessionStart` hook marks it unseen when a new process resumes the session), the toggle render names the mode just left, and the hint suffix rides the line's `tail` slot — shown only when the session's mode is positively known to be a gating one. Measured engine behavior and the design: `docs/2026-12-04-reflex-mode-ledger-plan.md`
+- v0.6.3: the pane fills while the session's mode is unconfirmed (a mode known to be non-gating still gets the banner) and re-syncs when opened. `/reflex:health` is answered in-process — it is neither a prompt nor a Bash call, so it can never confirm the mode itself
 
 ## PR guidelines
 

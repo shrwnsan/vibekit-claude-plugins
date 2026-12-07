@@ -355,8 +355,9 @@ repeat, and an open of the pane (any session) answers the nudge —
 widget's ambient surfaces follow the same invariant: when this session's
 mode isn't a gating one — default, plan, acceptEdits, dontAsk, or bypass —
 the "✓ reflex ok" hint, the warning status line, toasts, and nudges all go
-quiet, and the pane shows a banner instead of live stats. Permission mode
-is per-session and a mod has no in-process read for it, so the widget
+quiet, and the pane shows a banner instead of live stats (the pane has
+its own rule for a mode that is not confirmed yet — see below). Permission
+mode is per-session and a mod has no in-process read for it, so the widget
 tracks it from two per-session sources:
 
 - **A ledger.** The gate stamps this session's mode on every Bash call it
@@ -379,8 +380,18 @@ resumed session shows nothing until its first prompt or Bash call; a session
 just toggled *into* a gating mode stays quiet until its next prompt or Bash
 call confirms it; and a mode changed by some path other than the toggle is
 learned the same way, at the next prompt or Bash call. Leaving a gating mode
-by toggle hides it at once. The pane stays openable for explicit inspection
-in a non-gating mode.
+by toggle hides it at once.
+
+The pane is explicit inspection, so it follows a looser rule than the
+ambient surfaces. A mode *known* to be non-gating gets the banner ("Gate
+inactive …"). A mode not yet confirmed — every session right after the
+plugin updates or reloads, until its next prompt or Bash call — still gets
+the shared log's stats, under a note saying so. Opening the pane is what
+asks for them, and it re-syncs at once rather than waiting for the next
+60 s tick. `/reflex:health` itself is answered in-process, so it is
+neither a prompt nor a Bash call: nothing has to be run first for the pane
+to fill, and only a prompt or Bash call can turn the note into a confirmed
+state.
 
 **The `/reflex:health` pane** (alias `/reflex:health`). Per-class stats —
 asks, distinct sessions, override rate, p50/p95 approval latency, token

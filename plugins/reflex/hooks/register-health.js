@@ -18,14 +18,32 @@
 // read once per session.start (a change takes effect on the next session or
 // module reload).
 //
-// API notes (mods docs + this build's generated types): timers run between
-// turns and never start one; a ui.render hook may read but never write
-// $.state, and `read($, atom)` subscribes — a poll write redraws without any
+// API notes (mods docs + this build's generated types, plus what the field
+// said where they disagreed): timers never start a turn, but they DO fire
+// during one (measured — see syncAfterModeMove); a ui.render hook may read
+// but never write $.state, and `read($, atom)` subscribes — a poll write redraws without any
 // invalidate; $.process.run rejects on timeout or unstartable program;
 // $.fs.stat rejects ENOENT; $.fs.read caps at 4 MiB, so the multi-MB verdict
 // JSONL is stat-gated here and parsed only by the tune child; session.start
 // re-fires after every module reload but not after /clear or /resume — the
 // next poll (≤60 s) rewrites the status line.
+//
+// Mode source — two per-session sources, reduced by `reduceModeTracker`
+// (logic module). Permission mode is per-session, and no `$` read carries
+// it — the one event input that does (`agent.spawn`'s `permissionMode`)
+// fires only when a subagent is spawned:
+//   STAMP  the gate and the prompt hook write this session's ledger entry
+//          { mode, ts } (scripts/reflex-mode-ledger.mjs); read here through
+//          `$` by $.session.id() — on turn.start, after every turn, and on
+//          every poll tick. Authoritative, but only as fresh as the
+//          session's last prompt or Bash call.
+//   TOGGLE a mode toggle renders PromptHint twice: the first render's `hint`
+//          is the PREVIOUS mode's pill text, the second is pill-less — in
+//          every mode (field-captured). A leading pill therefore means "just
+//          left that mode": leaving auto hides at once, certain.
+// Everything else waits for a stamp; UNKNOWN DISPLAYS AS HIDDEN — a health
+// display for a gate that is not gating is the bug, a missing one until the
+// next prompt is not.
 import { atom, read, update } from 'claude-code';
 import { computeBandLine, diffTrips, mergeDisableConfig, classDisablePlan, formatClassCompact } from '../scripts/reflex-mod-logic.mjs';
 
@@ -46,13 +64,12 @@ let lastStamp = null;
 let lastComputeMs = 0;
 let polling = false;
 let displayOn = true; // kill-switch verdict, decided once per session.start
-// This session's permission mode, cached when the drawn hint line carries
-// the permission pill ("⏸ manual mode on · …" — the pill re-renders the
-// instant the mode toggles). In tail mode the live pill elements usually sit
-// OUTSIDE the hint prop, so this cache only fills when the line carries the
-// pill; the failstate stamp (box-global, fresh within one gated-or-not Bash
-// call) is poll's primary source and the hint hook's pill-less fallback.
-let renderMode = null;
+// This session's display verdict: { verdict: 'show' | 'hide' | 'unknown',
+// mode, toggledAtMs }. Starts unknown (hidden); the first poll reads the
+// ledger, so a reload costs one poll tick and nothing else.
+let tracker = initialModeTracker();
+let pollQueued = false; // one queued re-sync per verdict move (see syncAfterModeMove)
+let pollAgain = false; // a poll was asked for while one ran: run once more when it ends
 let allModesCache = false; // REFLEX_ALL_MODES verdict, refreshed by session.start + poll
 const logged = new Set();
 
@@ -72,15 +89,59 @@ async function seen($) {
 	return { trips: Array.isArray(base.trips) ? base.trips : [], candidates: Array.isArray(base.candidates) ? base.candidates : [] };
 }
 
-// Mode resolution for poll and the pane: in tail mode the hint prop usually
-// carries no pill (the live pills are separate elements), so the STAMP is
-// the primary source — fresh within one gated-or-not Bash call — and the
-// hint-parse cache is the fallback for stamps that have not landed yet.
-// The stamp is box-global: on a multi-session box it can lag a mode toggle
-// by up to one tool call; the hint's own pill, when the line carries one,
-// has already updated renderMode directly.
-function resolveDisplayMode(stampMode) {
-	return stampMode ?? renderMode ?? null;
+// Read this session's ledger entry into the tracker. One small file. No entry
+// yet (a fresh session before its first prompt or Bash call), an unreadable
+// one, or a session id that is not a safe file name all mean "keep the last
+// verdict". A TOMBSTONE — a new process took this session over — means the
+// mode is unseen: the reducer returns it to unknown. Returns whether the
+// verdict moved.
+async function loadModeStamp($) {
+	const p = await paths($);
+	const path = sessionModePath(p.modes, String((await $.session.id()) ?? ''));
+	if (!path) return false;
+	let text;
+	try {
+		text = await $.fs.read(path);
+	} catch {
+		return false; // absent: nothing stamped for this session yet
+	}
+	const entry = parseSessionMode(text);
+	if (!entry) return false;
+	const before = tracker.verdict;
+	tracker = reduceModeTracker(tracker, { type: 'stamp', mode: entry.mode, ts: entry.ts }, allModesCache);
+	return tracker.verdict !== before;
+}
+
+// A verdict move re-syncs the ambient surfaces on a timer tick — never
+// inline: a hook on a render's or a turn's path must not wait on a poll that
+// spawns children. (Timers fire during a turn too — measured: an `after(100)`
+// queued at turn.start fires 100 ms later, mid-turn.) The hint hook itself
+// follows the tracker instantly; the poll refreshes what it reads. Its own
+// redraw covers a move made inside a poll; the one here covers a move made
+// BEFORE it (a stamp read at turn.start): the hint hook reads the snapshot
+// only once the verdict says 'show', so a poll that made it ready after a
+// hidden stretch had no reader to redraw.
+function syncAfterModeMove($) {
+	if (pollQueued) return;
+	pollQueued = true;
+	try {
+		$.clock.after(100, async () => {
+			pollQueued = false;
+			try {
+				await poll($);
+				requestRedraw($);
+			} catch (err) {
+				logOnce($, 'mode re-sync: ' + (err?.message ?? String(err)));
+			}
+		});
+	} catch {
+		pollQueued = false;
+	}
+}
+
+// How the gate scopes itself in this session, in the pane banner's words.
+function gatingScope() {
+	return allModesCache ? 'reflex gates in every mode except bypass' : 'reflex gates in auto mode only';
 }
 
 async function nudgeState($) {
@@ -119,10 +180,12 @@ async function paths($) {
 	const home = (await $.env.get('HOME')) ?? '';
 	const logOver = await $.env.get('REFLEX_LOG');
 	const cfgOver = await $.env.get('REFLEX_CONFIG');
+	const state = (await $.env.get('REFLEX_STATE_FILE')) || home + '/.local/share/reflex/failstate.json';
 	return {
 		log: logOver || home + '/.local/share/reflex/verdicts.jsonl',
 		cfg: cfgOver || home + '/.claude/reflex-config.json',
-		state: (await $.env.get('REFLEX_STATE_FILE')) || home + '/.local/share/reflex/failstate.json',
+		state,
+		modes: ledgerDirFor(state, home), // the per-session mode ledger, beside the failstate file
 	};
 }
 
@@ -143,30 +206,37 @@ async function displayEnabled($) {
 // --- the poll: stat-gate, then recompute stats + trips ----------------------
 
 async function poll($) {
-	if (polling || !displayOn) return;
+	if (!displayOn) return;
+	// A poll asked for while one runs is not dropped: the running one took
+	// its verdict when it started, so it can end by publishing a state that
+	// is already stale (the user toggled mid-poll). Run once more when it ends.
+	if (polling) {
+		pollAgain = true;
+		return;
+	}
 	polling = true;
+	const verdictBefore = tracker.verdict;
 	try {
 		const p = await paths($);
-		// Mode, per-session first: the footer pill (renderMode) is this
-		// session's live permission mode; the failstate stamp is the fallback
-		// for footer-less surfaces. Read the stamp on EVERY tick — it can
-		// change while the log stands still. The ambient surfaces follow the
-		// gate's own invariant: no gating in this mode, no health display.
-		let stampMode = null;
-		try {
-			const st = JSON.parse(await $.fs.read(p.state));
-			stampMode = typeof st?.mode === 'string' && st.mode ? st.mode : null;
-		} catch { /* absent/unreadable: pre-stamp install — fail toward visible */ }
 		try {
 			allModesCache = (await $.env.get('REFLEX_ALL_MODES')) === '1';
 		} catch { /* env read failed: default scope */ }
-		const mode = resolveDisplayMode(stampMode);
-		const gateOn = isGateActive(mode, allModesCache);
+		// This session's mode: the per-session ledger (read on every tick —
+		// it can change while the log stands still), with any toggle the hint
+		// hook has seen since layered on by the tracker.
+		try {
+			await loadModeStamp($);
+		} catch { /* ledger unreadable: keep the last verdict */ }
+		// The ambient surfaces follow the gate's own invariant: no gating in
+		// this mode, no health display. Unknown counts as not gating.
+		const gateOn = tracker.verdict === 'show';
+		const mode = tracker.mode;
 		if (!gateOn) {
-			// Inactive: clear the warn line, park the atom (the hint hook reads
-			// gateOn off the snapshot and stays silent), and reset the
-			// recompute gate so flipping back to a gating mode recomputes at
-			// once instead of waiting out the quiet-box floor.
+			// Inactive or unconfirmed: clear the warn line, park the atom (no
+			// stats, toasts or nudges for a gate that is not gating — the hint
+			// hook already follows the tracker on its own), and reset the
+			// recompute gate so a confirmed gating mode recomputes at once
+			// instead of waiting out the quiet-box floor.
 			await update($, health, (s) => ({ ...s, ready: false, gateOn: false, mode, pendingDisable: s.pendingDisable ?? null }));
 			try { $.ui.status(undefined); } catch { /* best-effort */ }
 			lastStamp = null;
@@ -264,12 +334,29 @@ async function poll($) {
 		logOnce($, 'poll failed: ' + (err?.message ?? String(err)));
 	} finally {
 		polling = false;
+		if (pollAgain) {
+			pollAgain = false;
+			await poll($);
+		}
+		// A verdict that moved DURING this poll has no render of its own to
+		// redraw the row — a reload's first poll, or a stamp a tick found. Ask
+		// for one. Moves made elsewhere are redrawn by syncAfterModeMove, or
+		// by the render that saw the toggle.
+		if (tracker.verdict !== verdictBefore) requestRedraw($);
 	}
+}
+
+// Ask the engine to run the hooked render sites once more. Best-effort: the
+// next incidental render would get there too.
+function requestRedraw($) {
+	try {
+		$.ui.invalidate('ui.render');
+	} catch { /* best-effort */ }
 }
 
 // Module-level gate for the poll's recompute decision (pure, from logic's
 // rule): size/mtime change, first run, or aged past the quiet-box floor.
-import { parseTuneJson, parseCheckOutput, shouldNudge, pickPreArm, isGateActive, modeFromLabels } from '../scripts/reflex-mod-logic.mjs';
+import { parseTuneJson, parseCheckOutput, shouldNudge, pickPreArm, parseHintPill, initialModeTracker, reduceModeTracker, ledgerDirFor, sessionModePath, parseSessionMode, hintProps } from '../scripts/reflex-mod-logic.mjs';
 function shouldRecomputeNow(prevStamp, stamp, ageMs) {
 	return Boolean(stamp == null || prevStamp == null || stamp.size !== prevStamp.size || stamp.mtimeMs !== prevStamp.mtimeMs) ||
 		(Number.isFinite(ageMs) && ageMs >= RECOMPUTE_MIN_MS);
@@ -426,45 +513,62 @@ export function register(on) {
 	// gray family as the turn-duration text, not the warning-styled status
 	// surface. Warn-states are NOT echoed here (the status line owns them).
 	//
-	// Healthy ambient: appended to Claude Code's own hint line via the `tail`
-	// slot — the engine keeps its own line (pills stay live) and draws the
-	// suffix dim at the end. Warn-states are NOT echoed here (the status line
-	// owns them).
-	//
-	// Mode source, pinned to the mechanism the field proved: a hint REWRITE
-	// flattens the whole drawn row — pill included — into the `hint` prop
-	// (0.5.1's field paste: base was "⏸ manual mode on · PR #195"), while
-	// `tail` mode keeps the pills as live elements OUTSIDE the prop, so a
-	// parse there always saw a pill-less line and 0.6.0's stamp fallback
-	// resurfaced the box-global stamp ('auto' from any concurrent auto
-	// session on a 17-session box). So: rewrite the hint, parse the pill
-	// from it, suppress on a recognized non-auto pill, show otherwise —
-	// THIS build draws no pill in auto, so pill-less = auto here. The box-
-	// global stamp stays out of the hint path entirely; it remains the
-	// fallback for poll and the pane, whose staleness on a mixed-mode box
-	// only affects the banner. Cost of the rewrite, accepted since 0.4.x:
-	// the engine's live pills flatten to text for that row. renderMode
-	// parks in a module var (a ui.render hook may not write $.state) for
-	// poll and the pane.
+	// Every render gets an answer (hintProps): the suffix in the line's `tail`
+	// slot when the verdict is 'show', no tail otherwise. Field-captured: the
+	// tail is drawn fresh from each answer — an answer without one clears it
+	// on the next paint — while a REWRITTEN line cannot be taken back (the
+	// engine keeps the last drawn text when its own is empty). When to show
+	// (see "Mode source" at the top of this file): only when the tracker's
+	// verdict is 'show' — this session's mode positively known to be a gating
+	// one. The line's own text contributes one fact: a leading pill is a
+	// toggle render, and the mode just changed away from the one it names.
 	on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
 		try {
 			if (!displayOn) return next(e);
 			const base = typeof e.props?.hint === 'string' ? e.props.hint : '';
-			if (!base) return next(e); // no line drawn: nothing to parse or append to
-			renderMode = modeFromLabels([base]);
-			// Recognized non-auto pill → suppress instantly (per-session).
-			// No pill or an auto pill → show (this build's auto is pill-less;
-			// "⏵⏵ auto mode on" parses 'auto' → active → show as well).
-			if (renderMode !== null && renderMode !== 'auto' && !isGateActive(renderMode, allModesCache)) return next(e);
+			// Every render goes through the reducer — pill-less ones too: they
+			// are what ends a pill, so the next toggle out of the same mode is
+			// an edge again. (The reducer counts a toggle once per pill.)
+			const pill = parseHintPill(base);
+			const before = tracker.verdict;
+			tracker = reduceModeTracker(tracker, { type: 'render', text: pill.text, mode: pill.mode, atMs: Date.now() }, allModesCache);
+			if (tracker.verdict !== before) syncAfterModeMove($);
+			// No "nothing to append to" rule: the tail is its own slot, so an
+			// empty engine line (manual at idle) still carries the suffix when
+			// the verdict says show.
+			if (tracker.verdict !== 'show') return next({ ...e, props: hintProps(e.props, { show: false }, e.surface) });
 			const snap = await read($, health);
-			if (!snap.ready || snap.gateOn === false || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next(e);
+			if (!snap.ready || snap.stats?.status !== 'ok' || snap.trips.length > 0) return next({ ...e, props: hintProps(e.props, { show: false }, e.surface) });
 			const candidates = Array.isArray(snap.candidates) ? snap.candidates.length : 0;
-			const suffix = GLYPH.ok + ' reflex ok' + (candidates > 0 ? `, ${candidates} tune candidates` : '');
-			return next({ ...e, props: { ...e.props, hint: `${base}  ·  ${suffix}` } });
+			return next({ ...e, props: hintProps(e.props, { show: true, candidateCount: candidates }, e.surface) });
 		} catch (err) {
 			logOnce($, 'hint render: ' + (err?.message ?? String(err)));
 			return next(e);
 		}
+	});
+
+	// Mode refresh around each turn. The UserPromptSubmit hook has stamped
+	// this session's mode before turn.start fires (classic hooks run first),
+	// so the verdict is current for the whole turn; the end-of-turn pass
+	// picks up a mid-turn change. Only the small ledger read is awaited — a
+	// poll (it spawns children) is queued for the timer tick, never run on a
+	// turn's path. Subagent turns carry no new fact about this session.
+	on('turn.start', async ($, e, next) => {
+		if (displayOn && e?.agentId === undefined) {
+			try {
+				if (await loadModeStamp($)) syncAfterModeMove($);
+			} catch { /* keep the last verdict */ }
+		}
+		return next(e);
+	});
+	on('turn.complete', async ($, e, next) => {
+		const result = await next(e);
+		if (displayOn && e?.agentId === undefined) {
+			try {
+				if (await loadModeStamp($)) syncAfterModeMove($);
+			} catch { /* keep the last verdict */ }
+		}
+		return result;
 	});
 
 	// The one health command: /reflex:health (commands/health.md). It fires
@@ -499,14 +603,17 @@ export function register(on) {
 			];
 			const ruleWidth = Math.max(20, Math.min(60, Number(e.props.bodyColumns) || 60));
 			rows.push(Text({ dimColor: true, children: ['─'.repeat(ruleWidth)] }));
-			// Banner choice uses the same instant source as the hint: a seen
-			// footer pill decides, the atom's stamp-derived state is fallback.
-			const gateOff = renderMode !== null
-				? !isGateActive(renderMode, allModesCache)
-				: snap.gateOn === false;
+			// Banner from the same tracker the hint uses: a mode not yet
+			// confirmed for this session reads differently from a known
+			// non-gating one.
 			if (!snap.ready) {
-				if (gateOff) {
-					rows.push(Text({ dimColor: true, children: ['Gate inactive in ' + (renderMode || snap.mode || 'this mode') + ' mode — reflex is not gating, so stats are frozen and the ambient display is suppressed.'] }));
+				if (tracker.verdict === 'unknown') {
+					rows.push(Text({ dimColor: true, children: ['Mode not yet confirmed for this session — ' + gatingScope() + ', so the ambient display stays hidden until a prompt or Bash call reports the mode.'] }));
+				} else if (tracker.verdict !== 'show') {
+					// After a toggle the mode's NAME is not known yet (only that
+					// the gate is off) — say so instead of naming one.
+					const where = tracker.mode ? `in ${tracker.mode} mode` : 'in the current mode';
+					rows.push(Text({ dimColor: true, children: [`Gate inactive ${where} — reflex is not gating, so stats are frozen and the ambient display is suppressed.`] }));
 					rows.push(Text({ dimColor: true, children: ['This pane still shows the last known state; the log resumes when the gate acts again.'] }));
 				} else {
 					rows.push(Text({ dimColor: true, children: ['No data yet — the first poll lands within a minute.'] }));

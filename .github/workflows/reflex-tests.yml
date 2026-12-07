@@ -39,3 +39,7 @@ jobs:
         run: node evals/reflex/run.mjs
       - name: Correlator tests
         run: node --test evals/reflex/tests/*.test.mjs
+      # The health widget's suites: pure logic, the real hooks module under a
+      # stubbed engine, and the imports guard. Same glob rule as above.
+      - name: Mod suites (logic, glue, imports)
+        run: node --test plugins/reflex/scripts/tests/*.test.mjs

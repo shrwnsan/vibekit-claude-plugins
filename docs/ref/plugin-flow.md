@@ -139,7 +139,11 @@ measured, incident-backed, or cheap and isolated.
 ## No overlap, by construction
 
 The three `PreToolUse: Bash` hooks share a checkpoint, not a job. reflex
-makes the safety verdict, base trims cost, haku gates releases. tempo only
-writes at session start. search-plus only reacts to search tool calls.
-ping only plays sounds. No plugin makes a decision another plugin also
-makes, and uninstalling any one leaves the others intact.
+makes the safety verdict, base trims cost, haku gates releases. tempo
+writes at session start, and again when a promote check fires mid-task.
+search-plus only reacts to search tool calls. ping only plays sounds.
+Outside the checkpoint, reflex registers two display-only hooks —
+`UserPromptSubmit` and `SessionStart` — that record the session's
+permission mode for its health widget and never decide anything. No plugin
+makes a decision another plugin also makes, and uninstalling any one
+leaves the others intact.

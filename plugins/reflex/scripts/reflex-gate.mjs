@@ -87,6 +87,7 @@
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, dirname, sep } from "node:path";
+import { ledgerDir, writeSessionMode } from "./reflex-mode-ledger.mjs";
 
 // Home-relative abbreviation for the paths reflex itself authors: the logged
 // `cwd` and the working directory in the provider state prompt. Consistent
@@ -163,6 +164,7 @@ function resolveConfig(env = process.env) {
 	const askRaw = envAsk !== undefined && envAsk !== "" && Number.isFinite(Number(envAsk)) ? Number(envAsk) : (cfgAsk ?? 0.55);
 	const providers = (env.REFLEX_PROVIDERS ?? "typesafe,liquid")
 		.split(",").map((s) => s.trim()).filter((n) => specs[n] && !disabledProviders.has(n));
+	const stateFile = env.REFLEX_STATE_FILE ?? join(homedir(), ".local", "share", "reflex", "failstate.json");
 	return {
 		providers,
 		specs,
@@ -176,7 +178,8 @@ function resolveConfig(env = process.env) {
 		maxFailures: num(env.REFLEX_MAX_FAILURES, 3),
 		recoveryMs: num(env.REFLEX_RECOVERY_MS, 30 * 60 * 1000),
 		log: env.REFLEX_LOG === "off" ? null : (env.REFLEX_LOG ?? join(homedir(), ".local", "share", "reflex", "verdicts.jsonl")),
-		stateFile: env.REFLEX_STATE_FILE ?? join(homedir(), ".local", "share", "reflex", "failstate.json"),
+		stateFile,
+		modeDir: ledgerDir(stateFile), // per-session permission-mode ledger, beside the failstate file
 		disabled: env.REFLEX_DISABLED === "1",
 		allModes: env.REFLEX_ALL_MODES === "1",
 	};
@@ -490,28 +493,22 @@ function decide(cfg, decision, reason, extra = {}) {
 
 // -- Main ------------------------------------------------------------------------
 
-// -- The permission-mode stamp ----------------------------------------------------
-// The health widget's PRIMARY mode source is per-session and needs no stamp:
-// the footer's SessionMode render carries this session's permission pill and
-// updates the instant the mode toggles (a 0.5.0 box-global stamp could not
-// work — mode is per-session, and any auto session's Bash call masked a
-// manual session's state). The stamp below is the FALLBACK for surfaces that
-// never render a footer (mobile, headless): the normal path stamps on every
-// gated-or-not Bash call, on change only. The 0.5.0 UserPromptSubmit
-// --observe-mode hook is gone: this build's prompt input carries no
-// permission_mode, so it wrote nothing, and hooks.json no longer registers it.
-// A concurrent chain-failure save can lose a stamp write or vice versa (both
-// are read-modify-write on a tiny 0600 file) — worst case is a stale fallback
-// mode or a failure count off by one until the next event; mode transitions
-// are human-rare.
-function stampMode(cfg, mode) {
+// -- The permission-mode ledger ---------------------------------------------------
+// The health widget's per-session mode source. Permission mode is per-session
+// and a mod has no `$` read for it (only `agent.spawn`'s input names it, when
+// a subagent is spawned); classic hook stdin carries it, so the gate stamps
+// THIS session's ledger entry on every gated-or-not Bash call,
+// in every mode (reflex-mode-ledger.mjs: one file per session, so concurrent
+// sessions never mask one another — the failure of the 0.5.0 box-global
+// failstate stamp). The entry's ts advances per call: the widget compares it
+// against the moment it saw a mode toggle, so a pre-toggle stamp is never
+// read as the mode after it. The stamp's time is when the hook STARTED (t0),
+// not when it wrote: a call already running when the user toggled reports
+// the mode before the toggle. The prompt hook (reflex-stamp-mode.mjs) writes
+// the same ledger at every prompt, and marks it unseen at session start.
+function stampSessionMode(cfg, sessionId, mode, startedAtMs) {
 	try {
-		if (typeof mode !== "string" || !mode) return;
-		const state = loadFailState(cfg);
-		if (state.mode === mode) return; // unchanged: no write, no mtime churn
-		state.mode = mode;
-		state.modeAtMs = Date.now();
-		saveFailState(cfg, state);
+		writeSessionMode(cfg.modeDir, sessionId, mode, startedAtMs);
 	} catch { /* stamping is display accounting — never worth breaking gating */ }
 }
 
@@ -538,7 +535,7 @@ async function main() {
 	const mode = input?.permission_mode ?? input?.permissionMode;
 	const gated = mode === "auto"
 		|| (cfg.allModes && mode !== "bypassPermissions");
-	stampMode(cfg, mode); // the widget's display gate reads this (see observe mode above)
+	stampSessionMode(cfg, input?.session_id, mode, t0);
 	if (!gated) return; // silent: untouched default flow
 
 	const logCommon = {

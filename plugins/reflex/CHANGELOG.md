@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.6.2 (2026-12-07)
+
+- **Fixed: the "✓ reflex ok" hint no longer shows in non-gating modes** —
+  in a session that starts in manual or plan, after a toggle out of auto,
+  and in accept-edits, don't-ask, or bypass. Root cause, measured this
+  time: a pass-through probe on the hint row, driven through real mode
+  toggles, shows that every toggle renders the hook twice — the first
+  `hint` carries the PREVIOUS mode's pill text, the second is pill-less —
+  and that outside toggles `hint` is pill-less in every mode. The current
+  mode is never in the prop when the decision is made, so 0.5.1–0.6.1
+  (five parse rules over that text) differed only in how they were wrong.
+- **New mode source: a per-session ledger.** Permission mode is
+  per-session and a mod has no `$` read for it (the one event input that
+  carries it, `agent.spawn`, fires only when a subagent is spawned), but
+  classic hook stdin does (`UserPromptSubmit`, `Stop`, `PreToolUse`). The
+  gate now stamps this session's mode on every Bash call it reads — any
+  mode — and a new
+  `UserPromptSubmit` hook stamps it at every prompt, into
+  `<state dir>/session-modes/<session id>.json` (0600, one file per
+  session, pruned past 64 entries). A stamp is dated when its hook
+  *started*, so a call already running across a toggle reports the mode
+  before it. The widget reads its own session's entry. This replaces the
+  0.5.0 box-global `failstate.json` stamp, which any concurrent session
+  overwrote. (0.5.1 removed the prompt hook because it "wrote nothing": the
+  input does carry `permission_mode` — the hook's `--observe-mode` flag had
+  never been implemented.)
+- **A resumed session does not inherit its earlier process's mode.** A
+  session id outlives a process and a resume starts in its launch mode, so
+  the new `SessionStart` hook marks the entry unseen (`mode: null`) when a
+  new process takes a session over; compaction keeps it.
+- **Display rule: show the suffix only when this session's mode is
+  positively known to be a gating one.** Leaving a gating mode by toggle is
+  instant and certain — the toggle render names the mode just left.
+  Everything else waits for a stamp. Known consequences, by design: a fresh
+  or resumed session shows nothing until its first prompt or Bash call; a
+  session just toggled INTO a gating mode stays quiet until its next prompt
+  or Bash call; a mode changed by some other path is learned the same way.
+- **The suffix rides the hint line's `tail` slot on the terminal.** The
+  engine keeps its own line (the mode pill stays live) and draws the tail
+  from every hook answer, so hiding is simply an answer without one. A
+  rewritten `hint` could not be taken back: the engine keeps the last drawn
+  text when its own is empty, so after a toggle into manual the old suffix
+  stayed on screen. The slot is shared — the widget removes only tails it
+  wrote. (The old suffix still shows for the one frame the engine paints
+  before the hook's answer lands, about 12 ms.) Surfaces that draw no tail
+  yet get the line rewritten, as before.
+- Poll, toasts, nudges and the pane banner follow the same tracker, so on
+  a multi-session host they no longer fire in a non-gating session because
+  a different session's stamp said "auto". A re-sync requested while a
+  poll is running runs once more when it ends, and a verdict that moves
+  during a poll asks for its own redraw (a reload's first poll).
+- Cost: one short node process per prompt and one per session start
+  (about 43 ms each where measured, nearly all of it Node starting and
+  loading three small modules; they never print and always exit 0).
+  The gate's Bash spawn is unchanged.
+- Suite: a new glue suite loads the real hooks module under plain node
+  through a stubbed `claude-code` and drives the registered hooks — the
+  file where 0.4.3, 0.4.4 and 0.5.1–0.6.1 shipped their bugs had no test
+  that loaded it; `mode-ledger` (ledger I/O, permissions, pruning,
+  gate-side and widget-side agreement); `gate-mode-stamp` rewritten for the
+  ledger — its old pin, "prompt-shaped input stamps nothing", encoded the
+  misdiagnosis; tracker, pill parser and answer-shape tests seeded with the
+  captured render sequences. Verified end to end, from the raw terminal
+  bytes, in disposable interactive sessions: started in auto, manual and
+  bypass, under `REFLEX_ALL_MODES=1` through the whole mode ring, across a
+  plugin reload, and across a resume into a different mode.
+
 ## 0.6.1 (2026-12-04)
 
 - **Fixed: the hint suffix is back to a per-session, instant mode

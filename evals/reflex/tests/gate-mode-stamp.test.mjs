@@ -50,18 +50,21 @@ function run(script, env, payload, { raw = null, args = [], delayMs = 0 } = {}) 
 	return new Promise((resolve) => {
 		const spawnedAt = Date.now();
 		const child = spawn("node", [script, ...args], { env: childEnv(env), stdio: ["pipe", "pipe", "pipe"] });
-		let out = "", err = "";
+		let out = "", err = "", fedAt = null;
 		child.stdout.on("data", (c) => (out += c));
 		child.stderr.on("data", (c) => (err += c));
-		const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+		const timer = setTimeout(() => child.kill("SIGKILL"), 10_000 + delayMs);
 		child.on("close", (code) => {
 			clearTimeout(timer);
-			resolve({ status: code, stdout: out, stderr: err, spawnedAt, exitedAt: Date.now() });
+			resolve({ status: code, stdout: out, stderr: err, spawnedAt, fedAt, exitedAt: Date.now() });
 		});
 		child.stdin.on("error", () => {}); // EPIPE if the script exits before reading
 		// delayMs: hold the envelope back, so "when the hook started" and
-		// "when it read stdin" are tellable apart
-		setTimeout(() => child.stdin.end(raw ?? JSON.stringify(payload)), delayMs);
+		// "when it read stdin" are tellable apart. fedAt is when it was handed over.
+		setTimeout(() => {
+			fedAt = Date.now();
+			child.stdin.end(raw ?? JSON.stringify(payload));
+		}, delayMs);
 	});
 }
 
@@ -153,15 +156,20 @@ test("no box-global mode stamp is written any more — failstate.json is left ex
 test("a stamp carries when the hook STARTED, not when it wrote: a call already running across a mode toggle reports the mode before it", async () => {
 	const tmp = makeTmp();
 	try {
-		// The envelope arrives 150 ms after the process starts; the stamp must
-		// still be dated at the start (within node's boot), not at the write.
-		const gate = await runGate(ENV(tmp), bashCall("auto", "sess-when"), { delayMs: 150 });
+		// The envelope is held back for DELAY after the process starts. A stamp
+		// dated at the hook's start predates it; one dated at the write follows
+		// it. DELAY leaves node's boot (about 25 ms here, 70 ms on a loaded CI
+		// runner) an order of magnitude of room. An earlier bound was derived
+		// from the exit time instead and left that boot about 30 ms — it failed
+		// on a slow runner by 1 ms.
+		const DELAY = 1000;
+		const gate = await runGate(ENV(tmp), bashCall("auto", "sess-when"), { delayMs: DELAY });
 		assert.equal(gate.status, 0);
 		const gateTs = readSessionMode(ledger(tmp), "sess-when").ts;
-		assert.ok(gateTs >= gate.spawnedAt && gateTs <= gate.exitedAt - 100, `gate stamp ${gateTs} not dated at hook start (${gate.spawnedAt} → ${gate.exitedAt})`);
-		const hook = await runStamp(ENV(tmp), prompt("plan", "sess-when"), { delayMs: 150 });
+		assert.ok(gateTs >= gate.spawnedAt && gateTs < gate.fedAt, `gate stamp ${gateTs} is not older than its envelope (spawned ${gate.spawnedAt}, fed ${gate.fedAt}, exited ${gate.exitedAt})`);
+		const hook = await runStamp(ENV(tmp), prompt("plan", "sess-when"), { delayMs: DELAY });
 		const hookTs = readSessionMode(ledger(tmp), "sess-when").ts;
-		assert.ok(hookTs >= hook.spawnedAt && hookTs <= hook.exitedAt - 100, `prompt stamp ${hookTs} not dated at hook start (${hook.spawnedAt} → ${hook.exitedAt})`);
+		assert.ok(hookTs >= hook.spawnedAt && hookTs < hook.fedAt, `prompt stamp ${hookTs} is not older than its envelope (spawned ${hook.spawnedAt}, fed ${hook.fedAt}, exited ${hook.exitedAt})`);
 	} finally {
 		rmSync(tmp, { recursive: true, force: true });
 	}

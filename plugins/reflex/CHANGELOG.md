@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.4 (2026-12-07)
+
+- **Renamed: `/reflex:tune`** — it was `/reflex:reflex-tune`, because the
+  command file carried the plugin's own prefix (`commands/reflex-tune.md`).
+  Every doc and message already said `/reflex:tune`; the command does now
+  too. The file is `commands/tune.md`; the script keeps its name
+  (`scripts/reflex-tune.mjs`). Typing `/reflex-tune` still finds it in the
+  typeahead (measured); the full old name, `/reflex:reflex-tune`, matches
+  nothing.
+- `/reflex:health` no longer describes itself as its own alias — wording
+  left over from 0.5.0, when the command aliased the registered
+  `/reflex-health` that 0.6.0 removed.
+
 ## 0.6.3 (2026-12-07)
 
 - **Fixed: `/reflex:health` showed only "Mode not yet confirmed for this

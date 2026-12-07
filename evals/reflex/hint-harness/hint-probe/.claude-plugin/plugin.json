@@ -1,0 +1,5 @@
+{
+  "name": "hint-probe",
+  "version": "0.1.0",
+  "description": "Local diagnostic: records every PromptHint render's raw props, and the mode fields of the classic session and prompt envelopes, to files. Passes everything through untouched. Never ships."
+}

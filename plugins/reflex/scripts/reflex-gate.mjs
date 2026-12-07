@@ -495,8 +495,9 @@ function decide(cfg, decision, reason, extra = {}) {
 
 // -- The permission-mode ledger ---------------------------------------------------
 // The health widget's per-session mode source. Permission mode is per-session
-// and a mod cannot read it in-process; classic hook stdin carries it, so the
-// gate stamps THIS session's ledger entry on every gated-or-not Bash call,
+// and a mod has no `$` read for it (only `agent.spawn`'s input names it, when
+// a subagent is spawned); classic hook stdin carries it, so the gate stamps
+// THIS session's ledger entry on every gated-or-not Bash call,
 // in every mode (reflex-mode-ledger.mjs: one file per session, so concurrent
 // sessions never mask one another — the failure of the 0.5.0 box-global
 // failstate stamp). The entry's ts advances per call: the widget compares it

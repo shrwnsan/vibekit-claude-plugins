@@ -3,9 +3,10 @@
  * reflex-mode-ledger — the per-session permission-mode ledger (I/O side).
  *
  * The health widget's mode source. Permission mode is per-session, and a mod
- * cannot read it in-process (no `$` read or mods event carries it): the only
- * per-session source is classic hook stdin, which names `permission_mode` on
- * PreToolUse, UserPromptSubmit and Stop. The gate (every Bash call) and the
+ * has no `$` read for it (the one event input that names it, `agent.spawn`,
+ * fires only when a subagent is spawned): the only per-session source is
+ * classic hook stdin, which names `permission_mode` on PreToolUse,
+ * UserPromptSubmit and Stop. The gate (every Bash call) and the
  * prompt hook each write this session's entry here; the widget reads the one
  * keyed by its own `$.session.id()` — through `$`, using the pure halves of
  * this contract (ledgerDirFor, sessionModePath, parseSessionMode) from

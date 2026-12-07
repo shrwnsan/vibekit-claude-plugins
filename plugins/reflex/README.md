@@ -356,8 +356,8 @@ widget's ambient surfaces follow the same invariant: when this session's
 mode isn't a gating one — default, plan, acceptEdits, dontAsk, or bypass —
 the "✓ reflex ok" hint, the warning status line, toasts, and nudges all go
 quiet, and the pane shows a banner instead of live stats. Permission mode
-is per-session and a mod cannot read it in-process, so the widget tracks
-it from two per-session sources:
+is per-session and a mod has no in-process read for it, so the widget
+tracks it from two per-session sources:
 
 - **A ledger.** The gate stamps this session's mode on every Bash call it
   reads (any mode — it exits before reading stdin when disabled or out of

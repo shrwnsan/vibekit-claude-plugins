@@ -12,9 +12,11 @@
   mode is never in the prop when the decision is made, so 0.5.1–0.6.1
   (five parse rules over that text) differed only in how they were wrong.
 - **New mode source: a per-session ledger.** Permission mode is
-  per-session and nothing in-process exposes it, but classic hook stdin
-  does (`UserPromptSubmit`, `Stop`, `PreToolUse`). The gate now stamps this
-  session's mode on every Bash call it reads — any mode — and a new
+  per-session and a mod has no `$` read for it (the one event input that
+  carries it, `agent.spawn`, fires only when a subagent is spawned), but
+  classic hook stdin does (`UserPromptSubmit`, `Stop`, `PreToolUse`). The
+  gate now stamps this session's mode on every Bash call it reads — any
+  mode — and a new
   `UserPromptSubmit` hook stamps it at every prompt, into
   `<state dir>/session-modes/<session id>.json` (0600, one file per
   session, pruned past 64 entries). A stamp is dated when its hook
@@ -50,7 +52,8 @@
   poll is running runs once more when it ends, and a verdict that moves
   during a poll asks for its own redraw (a reload's first poll).
 - Cost: one short node process per prompt and one per session start
-  (~40 ms each, all of it startup; they never print and always exit 0).
+  (about 43 ms each where measured, nearly all of it Node starting and
+  loading three small modules; they never print and always exit 0).
   The gate's Bash spawn is unchanged.
 - Suite: a new glue suite loads the real hooks module under plain node
   through a stubbed `claude-code` and drives the registered hooks — the

@@ -29,8 +29,9 @@
 // next poll (≤60 s) rewrites the status line.
 //
 // Mode source — two per-session sources, reduced by `reduceModeTracker`
-// (logic module). Permission mode is per-session, and no `$` read or mods
-// event carries it:
+// (logic module). Permission mode is per-session, and no `$` read carries
+// it — the one event input that does (`agent.spawn`'s `permissionMode`)
+// fires only when a subagent is spawned:
 //   STAMP  the gate and the prompt hook write this session's ledger entry
 //          { mode, ts } (scripts/reflex-mode-ledger.mjs); read here through
 //          `$` by $.session.id() — on turn.start, after every turn, and on

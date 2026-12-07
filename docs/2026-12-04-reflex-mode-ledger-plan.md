@@ -20,10 +20,18 @@ non-auto mode after five successive fixes.
    - the drawn row is the engine's own live pill **plus** the last hook answer.
    So the current mode is never in the prop when the decision is made. No
    rule over `hint` can work; 0.5.1–0.6.1 differed only in how they were wrong.
-2. ~~Where else can a mod read its session's permission mode?~~ Nowhere
-   in-process: no `$` read and no mods event input carries it (checked the
-   build's types: `$.session.info`, the `$.tool.check` verdict, `turn.*`,
-   `prompt.submit`, `session.start`, `config.set`). Classic hook stdin does —
+2. ~~Where else can a mod read its session's permission mode?~~ From no `$`
+   read (checked the build's types: `$.session.info`, the `$.tool.check`
+   verdict, `turn.*`, `prompt.submit`, `session.start`, `config.set`; a
+   search of the whole types file for "permission mode" turns up only what
+   follows here, plus the type a permission *update* carries — a write).
+   One event input does carry it — `agent.spawn`'s
+   `permissionMode`, the parent's mode, which the subagent inherits — but
+   it fires only when a subagent is spawned, so it cannot tell a session
+   its mode at start or after a toggle. (`$.agent.register` takes a
+   `permissionMode` option too: a setting for that agent type, not a
+   read.) First written here as "no event input carries it": `agent.spawn`
+   had not been checked. Classic hook stdin does —
    **`permission_mode` is present on `UserPromptSubmit`, `Stop` and
    `PreToolUse` envelopes, absent on `SessionStart`**, and its `session_id`
    equals `$.session.id()`. (0.5.1 removed the prompt hook as "input carries
@@ -154,6 +162,9 @@ non-auto mode after five successive fixes.
   instance"): it would hide the suffix after every plugin reload until the
   next prompt. The `SessionStart` tombstone targets exactly the new-process
   case.
+- `bun` (or a bare `.ts` hook path) instead of `node` for the stamp hooks:
+  no measurable gain and a new PATH dependency — measured, under *Risks*,
+  "Hook cost".
 
 ## Risks
 
@@ -174,9 +185,20 @@ non-auto mode after five successive fixes.
   on a toggle out of a gating mode the old suffix is on screen for ~12 ms
   (raw bytes: paint, then an erase-to-end-of-line 12 ms later). Not
   removable from the plugin side — the hide answer is already synchronous.
-- Hook cost: one short-lived node process per prompt and per session start
-  (measured 42 ms, all of it node startup), off the tool path; the gate's
-  Bash spawn is unchanged.
+- Hook cost: one short-lived node process per prompt and per session start,
+  off the tool path; the gate's Bash spawn is unchanged. Measured 43 ms per
+  run on one 4-core aarch64 Linux host (Node 22): about 24 ms is Node
+  starting (a script with no imports first runs that late), several ms load
+  the three modules, about 4 ms read stdin and write the entry, the rest is
+  exit. Runtime, checked 2026-12-07 on Claude Code 2.1.331: the CLI embeds
+  Bun, but a command hook cannot reach it — a hook whose command is a bare
+  `.ts`, `.js` or `.mjs` path is handed to the shell and exits 126 — so
+  `bun` would mean a separate install on PATH. The same hook called
+  directly (median of 15 alternating rounds): node 43.5 ms, bun on the same
+  file 43.6 ms, bun on a single-file TypeScript port 40.9 ms. Inside a real
+  session the engine's own timing of one session-start hook ranged 58–336
+  ms for the same command (5 sessions), so the runtime is below its noise.
+  Kept `node`.
 
 ## Verification
 

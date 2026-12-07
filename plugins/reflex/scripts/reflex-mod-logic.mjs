@@ -332,7 +332,8 @@ export function hintProps(props, { show, candidateCount = 0 } = {}, surface = "t
 }
 
 // -- Display mode tracker (two per-session sources) --------------------------------
-// Permission mode is per-session, and a mod cannot read it in-process. Two
+// Permission mode is per-session, and a mod has no `$` read for it (only the
+// `agent.spawn` event input names it, when a subagent is spawned). Two
 // sources, each with a failure the other covers:
 //   stamp  — the gate and the prompt hook write this session's ledger entry
 //            { mode, ts } (reflex-mode-ledger.mjs); a SessionStart hook

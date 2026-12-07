@@ -61,7 +61,7 @@ To publish a plugin's skills to the hub, deliberately add it to `"synced"` in `.
 
 - Validate marketplace: `claude plugin validate .`
 - search-plus offline suite: `cd plugins/search-plus/skills/meta-search/scripts && node --test tests/*.test.mjs` (runs in CI via `.github/workflows/search-plus-tests.yml`)
-- reflex offline suites: `node evals/reflex/run.mjs` (mock-provider gate matrix) and `node --test evals/reflex/tests/*.test.mjs` (outcome correlator + missed-denials report; run in CI via `.github/workflows/reflex-tests.yml`)
+- reflex offline suites: `node evals/reflex/run.mjs` (mock-provider gate matrix), `node --test evals/reflex/tests/*.test.mjs` (outcome correlator + missed-denials report) and `node --test plugins/reflex/scripts/tests/*.test.mjs` (widget logic, the hooks module under a stubbed engine, imports guard); all run in CI via `.github/workflows/reflex-tests.yml`
 - Test plugin installation locally before submitting
 - Check all required fields in plugin.json
 - Verify plugin documentation is complete
@@ -236,6 +236,8 @@ Per-plugin change detail stays in each plugin's `CHANGELOG.md`; plugin bumps rid
 - v0.1.5: verdict lines carry hook-correlation ids (`tool_use_id`/`session_id`/`transcript_path`); post-hoc `evals/reflex/correlate-outcomes.mjs` joins verdicts to session transcripts and appends `kind:"outcome"` labels (agreed/overridden/no-match) with an override-rate-per-pattern-class summary — threshold-tuning ground truth, kept out of the gate process; eval matrix fixed (silently red since 0.1.3: harness sent no `permission_mode`)
 - v0.1.6: reflex-authored paths home-abbreviated (`$HOME` → `~`) in the verdict log's `cwd` and the provider prompt — no username in shared logs or provider payloads; `command`/`transcript_path` stay verbatim (replay + transcript join)
 - v0.2.0: `/reflex:status` command + `scripts/reflex-status.mjs` reader (health, windowed metrics, outcome tallies, version-drift detection — running gate inferred from verdict field shape); `transcript_path` now home-abbreviated too (last username-carrying field; correlator expands `~`, basename fallback covers older absolute lines; `command` stays verbatim for replay); status output is paste-safe — labels/counts only, never command text
+- v0.5.0: verdict log rotates at 3 MiB (one prior generation kept); `/reflex:health` pane; opt-in nudge checkpoint; the widget's display follows the gate's mode scope
+- v0.6.0–0.6.2: one health command, `/reflex:health` (`/reflex-health` removed). The mode-aware display is per-session: the gate and a `UserPromptSubmit` hook stamp `<state dir>/session-modes/<session id>.json` (a `SessionStart` hook marks it unseen when a new process resumes the session), the toggle render names the mode just left, and the hint suffix rides the line's `tail` slot — shown only when the session's mode is positively known to be a gating one. Measured engine behavior and the design: `docs/2026-12-04-reflex-mode-ledger-plan.md`
 
 ## PR guidelines
 

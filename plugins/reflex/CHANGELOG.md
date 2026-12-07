@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.2 (2026-12-06)
+## 0.6.2 (2026-12-07)
 
 - **Fixed: the "✓ reflex ok" hint no longer shows in non-gating modes** —
   in a session that starts in manual or plan, after a toggle out of auto,

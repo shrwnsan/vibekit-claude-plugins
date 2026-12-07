@@ -30,6 +30,7 @@ import {
 	classDisablePlan,
 	mergeDisableConfig,
 	formatClassCompact,
+	paneView,
 } from "../reflex-mod-logic.mjs";
 
 const okStats = (over = {}) => ({
@@ -729,4 +730,23 @@ test("reduceModeTracker: a stamp without a ts is still a stamp (pre-ledger shape
 	// but never after a toggle: it cannot be shown to post-date it
 	const s = reduceModeTracker(initialModeTracker(), { type: "toggle", mode: "plan", atMs: 500 });
 	assert.equal(reduceModeTracker(s, { type: "stamp", mode: "auto" }).verdict, "unknown");
+});
+
+test("paneView: only a mode known to be non-gating hides the pane's stats", () => {
+	// The pane is explicit inspection; the ambient surfaces have their own rule ('show' only).
+	assert.equal(paneView({ ready: true, verdict: "hide" }), "inactive");
+	assert.equal(paneView({ ready: false, verdict: "hide" }), "inactive");
+	// No snapshot yet: one line, whichever of the other two it is
+	assert.equal(paneView({ ready: false, verdict: "unknown" }), "nodata");
+	assert.equal(paneView({ ready: false, verdict: "show" }), "nodata");
+	// An unconfirmed mode shows the shared log's stats, marked as not this session's
+	assert.equal(paneView({ ready: true, verdict: "unknown" }), "unconfirmed");
+	assert.equal(paneView({ ready: true, verdict: "show" }), "live");
+	// A verdict that is not one of the three is not trusted to gate: it reads as unconfirmed
+	assert.equal(paneView({ ready: true, verdict: "SHOW" }), "unconfirmed");
+	assert.equal(paneView({ ready: true }), "unconfirmed");
+	// Malformed input claims nothing
+	assert.equal(paneView({ ready: "yes", verdict: "show" }), "nodata");
+	assert.equal(paneView(null), "nodata");
+	assert.equal(paneView(), "nodata");
 });

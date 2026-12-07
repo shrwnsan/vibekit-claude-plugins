@@ -61,6 +61,16 @@ non-auto mode after five successive fixes.
    binary says a built-in draft hint uses that slot mid-turn; a probe could
    not reproduce a draft render mid-turn on this build. Handled defensively
    regardless: the widget removes only tail segments it wrote.
+8. ~~Can the health pane confirm the mode itself when it is opened?~~ No
+   (measured after a 0.6.2 field report: the pane said only "Mode not yet
+   confirmed" in an auto-mode session). A typed `/reflex:health` is
+   answered by the mod's `command.run` hook without `next()`, in-process: a
+   probe loaded above it saw `command.run` and no classic hook at all — no
+   `UserPromptSubmit`, no `UserPromptExpansion` — so nothing writes a stamp
+   and no turn boundary reads one. The poll parks the snapshot, and the
+   pane had nothing else to show — in every session, after an update plus
+   `/reload-plugins`, until its next prompt or Bash call. `/reflex:status`
+   looked like the cure because it is a prompt with a Bash call.
 
 ## Approach
 
@@ -136,6 +146,22 @@ non-auto mode after five successive fixes.
 - CI: the mod suites (`plugins/reflex/scripts/tests/*.test.mjs`) were not run
   in CI; added to `reflex-tests.yml`.
 
+### E. The pane fills while the mode is unconfirmed (0.6.3)
+
+- The pane is explicit inspection, so it gets its own rule,
+  `paneView({ ready, verdict })` (logic module): `hide` → the banner; no
+  snapshot → one line; otherwise the stats, under a note when the verdict
+  is `unknown`. The ambient surfaces keep 'show' only, untouched.
+- The poll computes the shared log's stats for an unconfirmed session once
+  it has opened the pane (`paneAsked`), flagged `gateOn: false`. Nothing
+  ambient is emitted and nothing is marked seen: a trip is a gating
+  session's to announce. A move into 'show' recomputes at once
+  (`lastPublishGated`), so what was held back speaks then.
+- `openHealthPane` reads the stamp (the one small file — never a poll on
+  that path) and queues the poll when the verdict moved or the pane has no
+  snapshot. A pane that outlived a reload asks again on its first empty
+  render, once.
+
 ## Rejected alternatives
 
 - Any parse rule over `hint` (0.5.1–0.6.1): the prop never carries the
@@ -165,6 +191,14 @@ non-auto mode after five successive fixes.
 - `bun` (or a bare `.ts` hook path) instead of `node` for the stamp hooks:
   no measurable gain and a new PATH dependency — measured, under *Risks*,
   "Hook cost".
+- Making `/reflex:health` a model turn so `UserPromptSubmit` stamps the
+  mode (0.6.3): a model call and seconds of latency to open a pane.
+- A `UserPromptExpansion` stamp for typed commands (0.6.3): a probe hook on
+  that event recorded nothing for a typed `/reflex:health` on 2.1.331 — the
+  engine answers the command before any prompt exists.
+- Computing on every tick for every unconfirmed session (0.6.3): sessions
+  that never open the pane would pay for it. Only one that opened the pane
+  does.
 
 ## Risks
 
@@ -172,7 +206,8 @@ non-auto mode after five successive fixes.
   toggled INTO a gating mode, show nothing until the next prompt or Bash
   call; a mode changed by some path other than the toggle is learned the
   same way. The engine exposes the mode only on prompt/tool events. Leaving
-  a gating mode by toggle is instant and certain.
+  a gating mode by toggle is instant and certain. The pane is the exception
+  (0.6.3): it fills with the shared log's stats, under a note.
 - Two processes sharing one session id (an interactive session and a headless
   `--resume`) overwrite each other's entry; the widget follows the latest.
 - Stamps are ordered against the toggle by `ts` vs `toggledAtMs` (one host
@@ -226,6 +261,17 @@ row (the reloaded module's own answer, not a cached paint); `--resume` of an
 auto session's id in manual mode, against the same ledger, writes the
 tombstone and draws no suffix.
 
+The pane (0.6.3), same harness with the probe loaded above the plugin and
+the screen read back through a small terminal emulation:
+
+| scenario | pane |
+| --- | --- |
+| fresh auto session, first action `/reflex:health` (no prompt, no Bash call) | the shared log's stats under the note, within a second |
+| default-mode session, first action `/reflex:health` | the same — unconfirmed: nothing has reported the mode yet |
+| auto session toggled out of auto, then `/reflex:health` | "Gate inactive in the current mode" banner, no stats |
+| after one turn (stamp `auto`), `/reflex:health` | live, no note |
+| then `/reload-plugins`, `/reflex:health` again | live, no note |
+
 Running the harness against a checkout leaves two engine-generated dev
 artifacts in the plugin folder (`tsconfig.json` and
 `.claude-plugin/types/`): not part of the change.
@@ -242,3 +288,11 @@ the reducer), the pane's "this mode mode" banner (#8, fixed), a vacuous
 failstate test (fixed), and doc claims wider than the code (reworded). Its
 claim that a toggle out of manual carries no pill (#3) was measured and does
 not hold on this build: the toggle render says "manual mode on".
+
+After the 0.6.2 field report (0.6.3): the same gate re-run on the pane
+change, tests first — the pane's rule as a pure function, an unconfirmed
+pane's compute and its silence, a known non-gating mode parking whatever
+the pane held, and the open's re-sync were written first and seen red;
+the announce on confirmation (green before and after — what the change
+must not lose) and a pane that outlived a reload pin the rest. Then the
+five end-to-end pane scenarios above, read from the screen.

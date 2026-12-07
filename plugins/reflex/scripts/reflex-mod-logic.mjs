@@ -394,6 +394,25 @@ export function reduceModeTracker(state, event, allModes = false) {
 	return base;
 }
 
+// What the health pane shows, from the tracker's verdict and whether a computed
+// snapshot is on hand. The pane is EXPLICIT inspection, so it follows a looser
+// rule than the ambient surfaces (those show on 'show' only — see the hint
+// hook): a mode known to be non-gating gets the banner ('inactive'), an
+// UNCONFIRMED one still gets the shared log's stats, under a note
+// ('unconfirmed'). Without this, the first pane opened after an update showed
+// nothing until some prompt or Bash call happened to run — and opening the
+// pane is neither (the engine answers the command in-process).
+//   'inactive'    banner: this session's gate is off
+//   'nodata'      one line: no snapshot yet
+//   'unconfirmed' stats + note
+//   'live'        stats
+export function paneView(view) {
+	const v = view && typeof view === "object" ? view : {};
+	if (v.verdict === "hide") return "inactive";
+	if (v.ready !== true) return "nodata";
+	return v.verdict === "show" ? "live" : "unconfirmed";
+}
+
 // -- Config mutation -------------------------------------------------------------------
 
 // Which config field disables this tune class, and with what value:

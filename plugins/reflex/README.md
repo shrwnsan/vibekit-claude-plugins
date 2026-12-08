@@ -258,6 +258,10 @@ deny-override watch is blind without the log.
 
 ## Tuning: `/reflex:tune`
 
+Named `/reflex:reflex-tune` before 0.6.4: the command file carried the
+plugin's own prefix. This README always said `/reflex:tune`; the command
+does now too.
+
 The command runs `scripts/reflex-tune.mjs`, which aggregates the verdict
 log into a per-class table — asks, distinct sessions, override rate
 (conditional on outcome labels: unlabeled asks are missing data, not
@@ -393,7 +397,7 @@ neither a prompt nor a Bash call: nothing has to be run first for the pane
 to fill, and only a prompt or Bash call can turn the note into a confirmed
 state.
 
-**The `/reflex:health` pane** (alias `/reflex:health`). Per-class stats —
+**The `/reflex:health` pane.** Per-class stats —
 asks, distinct sessions, override rate, p50/p95 approval latency, token
 cost, and a DISABLED marker (already disabled in the config, or a class a
 disable entry can't express) — one comma-tuple view at every pane width

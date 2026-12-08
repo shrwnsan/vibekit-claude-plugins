@@ -239,6 +239,7 @@ Per-plugin change detail stays in each plugin's `CHANGELOG.md`; plugin bumps rid
 - v0.5.0: verdict log rotates at 3 MiB (one prior generation kept); `/reflex:health` pane; opt-in nudge checkpoint; the widget's display follows the gate's mode scope
 - v0.6.0–0.6.2: one health command, `/reflex:health` (`/reflex-health` removed). The mode-aware display is per-session: the gate and a `UserPromptSubmit` hook stamp `<state dir>/session-modes/<session id>.json` (a `SessionStart` hook marks it unseen when a new process resumes the session), the toggle render names the mode just left, and the hint suffix rides the line's `tail` slot — shown only when the session's mode is positively known to be a gating one. Measured engine behavior and the design: `docs/2026-12-04-reflex-mode-ledger-plan.md`
 - v0.6.3: the pane fills while the session's mode is unconfirmed (a mode known to be non-gating still gets the banner) and re-syncs when opened. `/reflex:health` is answered in-process — it is neither a prompt nor a Bash call, so it can never confirm the mode itself
+- v0.6.4: the tune command is `/reflex:tune` (it was `/reflex:reflex-tune` — the command file carried the plugin's own prefix), and `/reflex:health` no longer calls itself its own alias. A command's name is its file name under `commands/`, namespaced by the plugin: keep file names bare
 
 ## PR guidelines
 

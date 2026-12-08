@@ -1,11 +1,11 @@
 ---
-description: Reflex gate health — alias of /reflex:health; a quick report when the pane can't open
+description: Reflex gate health — opens the health pane (stats, tune candidates, two-press disable); a quick report when the pane can't open
 ---
 
 Quick reflex gate health check. The interactive pane (stats, tune
-candidates, two-press disable buttons) is `/reflex:health`; this command is
-its namespaced alias — when the health widget's hook can intercept the run,
-it opens that pane directly and nothing below runs.
+candidates, two-press disable buttons) opens when the health widget's hook
+intercepts this command — then nothing below runs. The rest is the report
+for a surface that can't place the pane:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/reflex-status.mjs" --check; echo "---"; node "${CLAUDE_PLUGIN_ROOT}/scripts/reflex-tune.mjs"

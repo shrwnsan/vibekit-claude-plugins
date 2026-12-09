@@ -1,0 +1,5 @@
+{
+  "name": "pane-probe",
+  "version": "0.1.0",
+  "description": "Local diagnostic probe: when the health command runs and when its pane renders; which classic hooks fire for a typed command"
+}

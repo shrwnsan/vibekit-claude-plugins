@@ -247,7 +247,9 @@ node scripts/check-agent-plugin-manifests.mjs
 End to end, in a disposable interactive session (pty, probe mod, real
 Shift+Tab toggles, the branch's plugin loaded with `--plugin-dir`, the
 installed copy disabled for that session, reflex state in a fresh temp dir),
-read from the **raw terminal bytes** per keypress:
+read from the **raw terminal bytes** per keypress. The harness is
+`evals/reflex/hint-harness/`: `e2e.sh` for the hint row, `pane.sh` and
+`screen.py` for the pane.
 
 | start | before any prompt | after a turn | toggle out of a gating mode | other non-gating modes | toggled into a gating mode | next prompt |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -272,9 +274,9 @@ the screen read back through a small terminal emulation:
 | after one turn (stamp `auto`), `/reflex:health` | live, no note |
 | then `/reload-plugins`, `/reflex:health` again | live, no note |
 
-Running the harness against a checkout leaves two engine-generated dev
-artifacts in the plugin folder (`tsconfig.json` and
-`.claude-plugin/types/`): not part of the change.
+A plugin folder loaded with `--plugin-dir` picks up two engine-generated
+files (`tsconfig.json` and `.claude-plugin/types/`); the harness loads
+copies, so the checkout is left alone.
 
 ## Review gate
 

@@ -1,0 +1,21 @@
+{
+  "description": "Local diagnostic probe: records when the health command runs and when its pane renders (mod), and the mode fields of the classic hook envelopes for a typed command. Passes everything through unchanged.",
+  "modules": ["./register.js"],
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/classic-dump.js\"", "timeout": 10 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/classic-dump.js\"", "timeout": 10 } ] }
+    ],
+    "UserPromptExpansion": [
+      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/classic-dump.js\"", "timeout": 10 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/classic-dump.js\"", "timeout": 10 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/classic-dump.js\"", "timeout": 10 } ] }
+    ]
+  }
+}

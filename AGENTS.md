@@ -62,6 +62,7 @@ To publish a plugin's skills to the hub, deliberately add it to `"synced"` in `.
 - Validate marketplace: `claude plugin validate .`
 - search-plus offline suite: `cd plugins/search-plus/skills/meta-search/scripts && node --test tests/*.test.mjs` (runs in CI via `.github/workflows/search-plus-tests.yml`)
 - reflex offline suites: `node evals/reflex/run.mjs` (mock-provider gate matrix), `node --test evals/reflex/tests/*.test.mjs` (outcome correlator + missed-denials report) and `node --test plugins/reflex/scripts/tests/*.test.mjs` (widget logic, the hooks module under a stubbed engine, imports guard); all run in CI via `.github/workflows/reflex-tests.yml`
+- reflex display harness (local only, never in CI): `evals/reflex/hint-harness/` — pty-driven disposable sessions for the hint row (`e2e.sh`) and the `/reflex:health` pane (`pane.sh`, `screen.py`); a run spends a model call only if its key schedule submits a prompt
 - Test plugin installation locally before submitting
 - Check all required fields in plugin.json
 - Verify plugin documentation is complete

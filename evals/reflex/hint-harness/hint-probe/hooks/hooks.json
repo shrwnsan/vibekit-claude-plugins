@@ -1,0 +1,12 @@
+{
+  "description": "Local diagnostic probe: records PromptHint/SessionMode render props to $HINT_PROBE_OUT, and the classic SessionStart/UserPromptSubmit envelopes' mode fields to $HINT_PROBE_OUT2. Passes everything through unchanged.",
+  "modules": ["./register.js"],
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/classic-dump.js\"", "timeout": 10 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/classic-dump.js\"", "timeout": 10 } ] }
+    ]
+  }
+}

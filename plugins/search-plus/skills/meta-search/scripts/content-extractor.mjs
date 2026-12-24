@@ -3,6 +3,7 @@ import { promises as dns } from 'dns';
 import net from 'net';
 
 import { DIRECT_FETCH_USER_AGENT, MAX_DIRECT_BODY_BYTES, fetchDirect } from './direct-fetch.mjs';
+import { extractWithFxtwitter } from './fxtwitter-service.mjs';
 import { isPrivateIP } from './security-utils.mjs';
 
 // Re-exported for tests and downstream imports (these live in their own modules now)
@@ -1023,6 +1024,7 @@ function rejectHardContentFailure(attempt, { allowEmpty = false } = {}) {
  */
 function determineFallbackLevel(service, totalAttempts) {
   if (service === 'direct') return 'primary'; // chain head: no third-party service needed
+  if (service === 'fxtwitter') return 'primary'; // opt-in X/Twitter fast path
   if (service === 'tavily') return 'primary';
   if (service === 'jinaPublic') return 'secondary';
   if (service === 'jinaAPI') return 'tertiary';
@@ -1377,38 +1379,45 @@ export async function extractContent(url, options = {}) {
   log(`   URL Type: ${isDoc ? 'Documentation site' : isProblematic ? 'Problematic domain' : 'General URL'}`);
   log(`   Enhanced Metadata: ${useEnhancedMetadata ? 'enabled' : 'disabled'}`);
 
-  let result;
+  // Opt-in fast path for single X/Twitter posts (SEARCH_PLUS_FXTWITTER=1);
+  // null when disabled or not a status URL, and a failure falls through
+  let result = await extractWithFxtwitter(extractionURL);
+  if (result) results.push(rejectHardContentFailure(result));
 
-  // Step 1: Direct markdown — ask the origin for markdown before any third-party
-  // service. isDirectMarkdownResponse rejects ordinary 200 HTML pages, so a miss
-  // here falls through silently to the extraction services below.
-  const directResult = rejectHardContentFailure(await extractWithDirectMarkdown(extractionURL, options));
-  results.push(directResult);
-
-  if (directResult.success) {
-    result = directResult;
-    log(`✅ Direct markdown fetch successful (${directResult.contentLength} chars)`);
+  if (result?.success) {
+    log(`✅ X/Twitter post fetched via ${result.metadata.source} (${result.contentLength} chars)`);
   } else {
-    log(`↩️ Direct markdown fetch fell through (${directResult.error?.message || 'no markdown response'})`);
+    // Step 1: Direct markdown — ask the origin for markdown before any third-party
+    // service. isDirectMarkdownResponse rejects ordinary 200 HTML pages, so a miss
+    // here falls through silently to the extraction services below.
+    const directResult = rejectHardContentFailure(await extractWithDirectMarkdown(extractionURL, options));
+    results.push(directResult);
 
-    // Step 2: Tavily first among extraction services (research shows it's fastest and most reliable)
-    log(`🚀 Using ${SERVICES[PRIMARY_EXTRACTION_SERVICE].name} first...`);
-    try {
-      result = rejectHardContentFailure(await extractWithTavily(extractionURL, options), { allowEmpty: useEnhancedMetadata });
-      results.push(result);
-    } catch (error) {
-      result = {
-        success: false,
-        error: { code: 'EXCEPTION', message: error.message },
-        service: PRIMARY_EXTRACTION_SERVICE,
-        url: extractionURL,
-        originalURL: url,
-        responseTime: Date.now() - startTime,
-        content: '',
-        contentLength: 0
-      };
-      results.push(result);
-      log(`❌ ${SERVICES[PRIMARY_EXTRACTION_SERVICE].name} extraction failed with exception: ${error.message}`);
+    if (directResult.success) {
+      result = directResult;
+      log(`✅ Direct markdown fetch successful (${directResult.contentLength} chars)`);
+    } else {
+      log(`↩️ Direct markdown fetch fell through (${directResult.error?.message || 'no markdown response'})`);
+
+      // Step 2: Tavily first among extraction services (research shows it's fastest and most reliable)
+      log(`🚀 Using ${SERVICES[PRIMARY_EXTRACTION_SERVICE].name} first...`);
+      try {
+        result = rejectHardContentFailure(await extractWithTavily(extractionURL, options), { allowEmpty: useEnhancedMetadata });
+        results.push(result);
+      } catch (error) {
+        result = {
+          success: false,
+          error: { code: 'EXCEPTION', message: error.message },
+          service: PRIMARY_EXTRACTION_SERVICE,
+          url: extractionURL,
+          originalURL: url,
+          responseTime: Date.now() - startTime,
+          content: '',
+          contentLength: 0
+        };
+        results.push(result);
+        log(`❌ ${SERVICES[PRIMARY_EXTRACTION_SERVICE].name} extraction failed with exception: ${error.message}`);
+      }
     }
   }
 

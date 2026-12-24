@@ -81,7 +81,9 @@ The extraction script makes outbound requests to external services. If Claude Co
         "api.search.tinyfish.ai",
         "api.fetch.tinyfish.ai",
         "defuddle.md",
-        "archive.org"
+        "archive.org",
+        "api.fxtwitter.com",
+        "api.vxtwitter.com"
       ]
     }
   }
@@ -91,6 +93,8 @@ The extraction script makes outbound requests to external services. If Claude Co
 Without these, all extraction services will fail with `fetch failed` and the script will fall through to Step 2 (manual recovery).
 
 Keyless services (Jina Reader, Firecrawl, Defuddle, Wayback) are included in the list above.
+
+`api.fxtwitter.com` and `api.vxtwitter.com` are used only when the opt-in X/Twitter fast path is on (`SEARCH_PLUS_FXTWITTER=1`).
 
 The direct markdown fetch (first step for URLs) connects to the target site itself and ignores proxy settings, because its SSRF guard must check DNS answers at connect time. In a proxied sandbox that step always fails (`direct:` in the `Tried:` list) and the chain continues with the providers above; this is expected.
 

@@ -162,6 +162,19 @@ export SEARCH_PLUS_404_MODE=aggressive    # 100% archive probability, 3 attempts
 export SEARCH_PLUS_404_MODE=disabled      # Disable 404 enhancement completely
 ```
 
+### X/Twitter Fast Path
+
+Fetch single X/Twitter posts through the keyless FxTwitter API (vxTwitter as fallback) instead of the generic extraction chain:
+
+```bash
+# Enable the X/Twitter fast path (default: disabled)
+export SEARCH_PLUS_FXTWITTER=1   # or =true
+```
+
+- Applies only to single-post URLs on `x.com`, `twitter.com` and `mobile.twitter.com` (including `?s=20` tracking parameters, `/photo/1` suffixes and `/i/web/status/<id>`). Profiles, timelines and search are not covered.
+- FxTwitter and vxTwitter are unofficial, volunteer-run services and may stop working at any time. That is why the fast path is off by default; when both fail, extraction continues with the normal chain.
+- In a sandbox, add `api.fxtwitter.com` and `api.vxtwitter.com` to `allowedDomains` (both are in the list in the skill's SKILL.md).
+
 ### GitHub CLI Integration
 
 Enable reliable GitHub repository and gist content extraction using the official GitHub CLI:

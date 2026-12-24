@@ -23,7 +23,7 @@ such a service by default. Therefore:
   boundary kept clean so a general URL-class registry *could* be extracted later if
   a second URL class appears — but no abstraction is built now (n=1 adapters don't
   pay for it). When fxtwitter dies, one file gets deleted.
-- **Placement: tiered.** Private-layer copies (dotfiles-vps, agents hub) keep their
+- **Placement: tiered.** Downstream vendored copies keep their
   docs-only fast path as-is — an operator leaning on an unofficial endpoint
   knowingly is their call. Upstream ships only the opt-in adapter.
 - Note this reverses round-1's "github-service pattern is wrong because it is
@@ -72,8 +72,8 @@ class:
   `cdn.syndication.twimg.com/tweet-result?id=<id>` (intermittent). Single posts only —
   no search, no timelines.
 
-A private dotfiles repo recorded this fast path as a docs-only note in its vendored
-meta-search copy (dotfiles-vps PR #58). Docs-only placement competes with the skill's
+A downstream vendored copy of meta-search recorded this fast path as a docs-only
+note. Docs-only placement competes with the skill's
 own first instruction (run `scripts/search.mjs`), which is why agents' fetch reflexes
 keep reaching for Jina first. This PRD promotes the mapping into the script's
 decision logic.
@@ -117,8 +117,8 @@ direct-markdown head** for that URL class only:
 ## Non-goals
 
 - Search and user timelines — fxtwitter is single-post only.
-- Deferring this to agent judgment via skill prose. The dotfiles PR stays docs-only;
-  hub/dotfiles copies pick the code change up on their next sync.
+- Deferring this to agent judgment via skill prose. Downstream copies keep
+  their docs-only note (see Placement).
 - Network tests in CI. The offline suite exists because CI has no egress.
 
 ## Testing
@@ -138,7 +138,7 @@ marketplace release train.
 
 Baking this in does not add requests per tweet — it replaces the doomed
 direct-markdown round trip (and likely a later Jina Reader call). The "~1000
-req/min per IP" figure from the dotfiles PR is unverified; do not use it to drive
+req/min per IP" figure from the downstream note is unverified; do not use it to drive
 design. If volume ever matters, the answer is the env kill switch + caching, not
 docs-only placement.
 

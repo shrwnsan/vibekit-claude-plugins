@@ -168,7 +168,7 @@ Fetch single X/Twitter posts through the keyless FxTwitter API (vxTwitter as fal
 
 ```bash
 # Enable the X/Twitter fast path (default: disabled)
-export SEARCH_PLUS_FXTWITTER=1
+export SEARCH_PLUS_FXTWITTER=1   # or =true
 ```
 
 - Applies only to single-post URLs on `x.com`, `twitter.com` and `mobile.twitter.com` (including `?s=20` tracking parameters, `/photo/1` suffixes and `/i/web/status/<id>`). Profiles, timelines and search are not covered.

@@ -47,7 +47,7 @@ Where the implementation departs from the sections below:
   feeds metadata (`meaningfulSuccess`); it does not make the chain fall through.
 - **Insertion point:** `extractContent`, ahead of the direct-markdown head; a
   failed attempt is recorded in `allResults`, so it shows under `Tried:`.
-- Flag read at call time: `SEARCH_PLUS_FXTWITTER === '1'` (matches `SEARCH_PLUS_DEBUG`).
+- Flag read at call time: `SEARCH_PLUS_FXTWITTER` is `1` (like `SEARCH_PLUS_DEBUG`) or `true` (like `SEARCH_PLUS_GITHUB_ENABLED`).
 
 All sections below were written before this decision and describe the
 default-on variant; where they conflict with the Decision, the Decision wins

@@ -3,7 +3,7 @@
 // Opt-in fast path for single X/Twitter posts (issue #219). FxTwitter and
 // vxTwitter are unofficial, volunteer-run services that can disappear at any
 // time, so the published plugin never depends on them by default: the fast
-// path runs only with SEARCH_PLUS_FXTWITTER=1, and any failure falls through
+// path runs only with SEARCH_PLUS_FXTWITTER=1 (or =true), and any failure falls through
 // to the normal extraction chain. When these services die, delete this file
 // and its one call site in content-extractor.mjs.
 //
@@ -20,7 +20,8 @@ const USER_STATUS_PATH = /^\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{1,20})(?:\
 const ANONYMOUS_STATUS_PATH = /^\/i\/(?:web\/)?status\/(\d{1,20})(?:\/.*)?$/;
 
 export function isFxtwitterEnabled() {
-  return process.env.SEARCH_PLUS_FXTWITTER === '1';
+  // '1' like SEARCH_PLUS_DEBUG, 'true' like SEARCH_PLUS_GITHUB_ENABLED
+  return ['1', 'true'].includes(process.env.SEARCH_PLUS_FXTWITTER);
 }
 
 /** { user, id } for a single-post X/Twitter URL, else null. user is null for /i/ forms. */

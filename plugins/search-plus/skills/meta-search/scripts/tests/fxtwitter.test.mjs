@@ -115,6 +115,15 @@ test('enabled: fxtwitter answers and the rest of the chain is skipped', async ()
   assert.match(result.content, /Likes: 325010/);
 });
 
+for (const value of ['true', '0', 'yes']) {
+  test(`SEARCH_PLUS_FXTWITTER=${value} ${value === 'true' ? 'enables' : 'does not enable'} the fast path`, async () => {
+    process.env.SEARCH_PLUS_FXTWITTER = value;
+    routes['api.fxtwitter.com'] = () => json(FX_OK);
+    const result = await extractContent('https://x.com/jack/status/20');
+    assert.equal(result.service === 'fxtwitter', value === 'true');
+  });
+}
+
 test('enabled: /i/web/status URLs use a placeholder screen name', async () => {
   process.env.SEARCH_PLUS_FXTWITTER = '1';
   routes['api.fxtwitter.com'] = () => json(FX_OK);
